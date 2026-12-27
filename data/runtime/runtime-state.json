@@ -1,6 +1,6 @@
 {
   "autoAttempted": true,
-  "lastPhase": "Installation Failed",
-  "lastError": "QEMU đã sẵn sàng nhưng chưa có tệp Android 15 AOSP image (.img/.qcow2).",
+  "lastPhase": "Waiting for Android Image",
+  "lastError": null,
   "qemuSha256": "31399af8d874176f104679c6aae8c8741bcd86283dbc8de1fce8a140f67f1448"
 }

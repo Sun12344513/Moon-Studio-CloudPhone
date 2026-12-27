@@ -1,6 +1,17 @@
 import fs from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 import type { RuntimeMode, SystemCapabilities, VmInstance } from '../../src/shared/types.js';
+
+export type QemuNetdevMode = 'user-hostfwd' | 'user' | 'none';
+
+export interface QemuLaunchOptions {
+  adbPort?: number;
+  vncPort?: number;
+  netdevMode?: QemuNetdevMode;
+  biosDir?: string | null;
+  enableVnc?: boolean;
+}
 
 export interface QemuLaunchPlan {
   mode: RuntimeMode;
@@ -8,6 +19,58 @@ export interface QemuLaunchPlan {
   args: string[];
   reason: string;
   errorCode: string | null;
+  netdevMode?: QemuNetdevMode;
+}
+
+export function isHostFwdError(stderr: string): boolean {
+  return /could not set up host forwarding rule|hostfwd|address already in use|failed to bind|eaddrinuse/i.test(
+    stderr,
+  );
+}
+
+export function isNetdevUserError(stderr: string): boolean {
+  return /netdev.*user|slirp|network backend/i.test(stderr);
+}
+
+export function isVncPortError(stderr: string): boolean {
+  return /failed to start vnc|vnc server|failed to find an available port/i.test(stderr);
+}
+
+export function isVncUnsupportedError(stderr: string): boolean {
+  return /-vnc:\s*invalid option|vnc.*not supported|vnc support.*disabled/i.test(stderr);
+}
+
+function canBindLocalPort(port: number, host: string): Promise<number | null> {
+  return new Promise((resolve) => {
+    const server = net.createServer();
+    server.unref();
+    server.once('error', () => {
+      resolve(null);
+    });
+    server.listen({ port, host, exclusive: true }, () => {
+      const addr = server.address();
+      const boundPort = typeof addr === 'object' && addr ? addr.port : port;
+      server.close(() => resolve(boundPort));
+    });
+  });
+}
+
+export async function findAvailableLocalPort(
+  preferredPort: number,
+  host = '127.0.0.1',
+  reserved?: Set<number>,
+  maxOffset = 100,
+): Promise<number> {
+  const start = Math.max(1024, Math.min(65000, Math.floor(preferredPort)));
+  for (let offset = 0; offset <= maxOffset; offset++) {
+    const candidate = start + offset;
+    if (candidate > 65534) break;
+    if (reserved?.has(candidate)) continue;
+    const bound = await canBindLocalPort(candidate, host);
+    if (bound !== null) return bound;
+  }
+  const ephemeral = await canBindLocalPort(0, host);
+  return ephemeral ?? start;
 }
 
 /**
@@ -20,6 +83,7 @@ export function buildQemuLaunchPlan(
   vm: VmInstance,
   vmRootDir: string,
   caps: SystemCapabilities,
+  options?: QemuLaunchOptions,
 ): QemuLaunchPlan {
   const preferKvm = (process.env.ENABLE_KVM || 'auto').toLowerCase();
   const externalWorkerUrl = process.env.VM_WORKER_URL?.trim();
@@ -80,13 +144,22 @@ export function buildQemuLaunchPlan(
 
   const mode: RuntimeMode = useKvm ? 'qemu-kvm' : 'qemu-tcg';
   const diskPath = path.join(vmRootDir, 'userdata.qcow2');
+  const netdevMode: QemuNetdevMode = options?.netdevMode || 'user-hostfwd';
+  const adbPort = options?.adbPort ?? vm.adbPort ?? 5555;
+  const vncPort = options?.vncPort ?? vm.vncPort ?? 5900;
+  const vncDisplay = Math.max(0, vncPort - 5900);
 
-  const args: string[] = [
+  const args: string[] = [];
+  if (options?.biosDir && fs.existsSync(options.biosDir)) {
+    args.push('-L', options.biosDir);
+  }
+
+  args.push(
     '-name', vm.displayId,
     '-m', String(vm.ramMb),
     '-smp', String(vm.cpuCores),
     '-drive', `file=${imagePath},format=raw,if=virtio,readonly=on`,
-  ];
+  );
 
   if (fs.existsSync(diskPath)) {
     args.push('-drive', `file=${diskPath},format=qcow2,if=virtio`);
@@ -100,12 +173,24 @@ export function buildQemuLaunchPlan(
     args.push('-accel', 'tcg,thread=multi', '-cpu', caps.qemuX86Available ? 'max' : 'cortex-a72');
   }
 
-  args.push(
-    '-display', 'none',
-    '-vnc', `127.0.0.1:${(vm.vncPort || 5900) - 5900}`,
-    '-netdev', `user,id=net0,hostfwd=tcp:127.0.0.1:${vm.adbPort || 5555}-:5555`,
-    '-device', 'virtio-net-pci,netdev=net0',
-  );
+  args.push('-display', 'none');
+  if (options?.enableVnc !== false) {
+    args.push('-vnc', `127.0.0.1:${vncDisplay}`);
+  }
+
+  if (netdevMode === 'user-hostfwd') {
+    args.push(
+      '-netdev', `user,id=net0,hostfwd=tcp:127.0.0.1:${adbPort}-:5555`,
+      '-device', 'virtio-net-pci,netdev=net0',
+    );
+  } else if (netdevMode === 'user') {
+    args.push(
+      '-netdev', 'user,id=net0',
+      '-device', 'virtio-net-pci,netdev=net0',
+    );
+  } else {
+    args.push('-nic', 'none');
+  }
 
   return {
     mode,
@@ -115,5 +200,6 @@ export function buildQemuLaunchPlan(
       ? 'Chạy QEMU với tăng tốc phần cứng KVM tùy chọn.'
       : 'Chạy QEMU ở chế độ TCG (NO KVM) tương thích đa nền tảng.',
     errorCode: null,
+    netdevMode,
   };
 }

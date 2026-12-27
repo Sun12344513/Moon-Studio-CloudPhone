@@ -5,12 +5,25 @@ import { execFileSync } from 'node:child_process';
 import type { DiagnosticCheckItem, RuntimeMode, SystemCapabilities } from '../src/shared/types.js';
 import { DATA_DIR, IMAGES_DIR, RUNTIME_DIR, store } from './store.js';
 
+function ensureExecutable(candidate: string): string {
+  try {
+    fs.accessSync(candidate, fs.constants.X_OK);
+  } catch {
+    try {
+      fs.chmodSync(candidate, 0o755);
+    } catch {
+      // Leave as-is if filesystem forbids chmod
+    }
+  }
+  return candidate;
+}
+
 export function resolveRuntimeBinary(name: string): string {
-  if (path.isAbsolute(name) && fs.existsSync(name)) return name;
+  if (path.isAbsolute(name) && fs.existsSync(name)) return ensureExecutable(name);
   const localCandidate = path.join(RUNTIME_DIR, 'bin', name);
-  if (fs.existsSync(localCandidate)) return localCandidate;
+  if (fs.existsSync(localCandidate)) return ensureExecutable(localCandidate);
   const nestedCandidate = path.join(RUNTIME_DIR, 'bin', 'bin', name);
-  if (fs.existsSync(nestedCandidate)) return nestedCandidate;
+  if (fs.existsSync(nestedCandidate)) return ensureExecutable(nestedCandidate);
   return name;
 }
 

@@ -975,12 +975,23 @@ import fs3 from "node:fs";
 import os from "node:os";
 import path3 from "node:path";
 import { execFileSync } from "node:child_process";
+function ensureExecutable(candidate) {
+  try {
+    fs3.accessSync(candidate, fs3.constants.X_OK);
+  } catch {
+    try {
+      fs3.chmodSync(candidate, 493);
+    } catch {
+    }
+  }
+  return candidate;
+}
 function resolveRuntimeBinary(name) {
-  if (path3.isAbsolute(name) && fs3.existsSync(name)) return name;
+  if (path3.isAbsolute(name) && fs3.existsSync(name)) return ensureExecutable(name);
   const localCandidate = path3.join(RUNTIME_DIR, "bin", name);
-  if (fs3.existsSync(localCandidate)) return localCandidate;
+  if (fs3.existsSync(localCandidate)) return ensureExecutable(localCandidate);
   const nestedCandidate = path3.join(RUNTIME_DIR, "bin", "bin", name);
-  if (fs3.existsSync(nestedCandidate)) return nestedCandidate;
+  if (fs3.existsSync(nestedCandidate)) return ensureExecutable(nestedCandidate);
   return name;
 }
 function isLikelyValidDiskImageFile(filePath) {
@@ -1954,8 +1965,49 @@ import { spawn } from "node:child_process";
 
 // server/adapters/runtimeAdapter.ts
 import fs4 from "node:fs";
+import net2 from "node:net";
 import path4 from "node:path";
-function buildQemuLaunchPlan(vm, vmRootDir, caps) {
+function isHostFwdError(stderr) {
+  return /could not set up host forwarding rule|hostfwd|address already in use|failed to bind|eaddrinuse/i.test(
+    stderr
+  );
+}
+function isNetdevUserError(stderr) {
+  return /netdev.*user|slirp|network backend/i.test(stderr);
+}
+function isVncPortError(stderr) {
+  return /failed to start vnc|vnc server|failed to find an available port/i.test(stderr);
+}
+function isVncUnsupportedError(stderr) {
+  return /-vnc:\s*invalid option|vnc.*not supported|vnc support.*disabled/i.test(stderr);
+}
+function canBindLocalPort(port, host) {
+  return new Promise((resolve) => {
+    const server = net2.createServer();
+    server.unref();
+    server.once("error", () => {
+      resolve(null);
+    });
+    server.listen({ port, host, exclusive: true }, () => {
+      const addr = server.address();
+      const boundPort = typeof addr === "object" && addr ? addr.port : port;
+      server.close(() => resolve(boundPort));
+    });
+  });
+}
+async function findAvailableLocalPort(preferredPort, host = "127.0.0.1", reserved, maxOffset = 100) {
+  const start = Math.max(1024, Math.min(65e3, Math.floor(preferredPort)));
+  for (let offset = 0; offset <= maxOffset; offset++) {
+    const candidate = start + offset;
+    if (candidate > 65534) break;
+    if (reserved?.has(candidate)) continue;
+    const bound = await canBindLocalPort(candidate, host);
+    if (bound !== null) return bound;
+  }
+  const ephemeral = await canBindLocalPort(0, host);
+  return ephemeral ?? start;
+}
+function buildQemuLaunchPlan(vm, vmRootDir, caps, options) {
   const preferKvm = (process.env.ENABLE_KVM || "auto").toLowerCase();
   const externalWorkerUrl = process.env.VM_WORKER_URL?.trim();
   if (externalWorkerUrl) {
@@ -2000,7 +2052,15 @@ function buildQemuLaunchPlan(vm, vmRootDir, caps) {
   const useKvm = preferKvm !== "false" && preferKvm !== "0" && preferKvm !== "tcg" && caps.kvmAvailable;
   const mode = useKvm ? "qemu-kvm" : "qemu-tcg";
   const diskPath = path4.join(vmRootDir, "userdata.qcow2");
-  const args = [
+  const netdevMode = options?.netdevMode || "user-hostfwd";
+  const adbPort = options?.adbPort ?? vm.adbPort ?? 5555;
+  const vncPort = options?.vncPort ?? vm.vncPort ?? 5900;
+  const vncDisplay = Math.max(0, vncPort - 5900);
+  const args = [];
+  if (options?.biosDir && fs4.existsSync(options.biosDir)) {
+    args.push("-L", options.biosDir);
+  }
+  args.push(
     "-name",
     vm.displayId,
     "-m",
@@ -2009,7 +2069,7 @@ function buildQemuLaunchPlan(vm, vmRootDir, caps) {
     String(vm.cpuCores),
     "-drive",
     `file=${imagePath},format=raw,if=virtio,readonly=on`
-  ];
+  );
   if (fs4.existsSync(diskPath)) {
     args.push("-drive", `file=${diskPath},format=qcow2,if=virtio`);
   }
@@ -2018,27 +2078,40 @@ function buildQemuLaunchPlan(vm, vmRootDir, caps) {
   } else {
     args.push("-accel", "tcg,thread=multi", "-cpu", caps.qemuX86Available ? "max" : "cortex-a72");
   }
-  args.push(
-    "-display",
-    "none",
-    "-vnc",
-    `127.0.0.1:${(vm.vncPort || 5900) - 5900}`,
-    "-netdev",
-    `user,id=net0,hostfwd=tcp:127.0.0.1:${vm.adbPort || 5555}-:5555`,
-    "-device",
-    "virtio-net-pci,netdev=net0"
-  );
+  args.push("-display", "none");
+  if (options?.enableVnc !== false) {
+    args.push("-vnc", `127.0.0.1:${vncDisplay}`);
+  }
+  if (netdevMode === "user-hostfwd") {
+    args.push(
+      "-netdev",
+      `user,id=net0,hostfwd=tcp:127.0.0.1:${adbPort}-:5555`,
+      "-device",
+      "virtio-net-pci,netdev=net0"
+    );
+  } else if (netdevMode === "user") {
+    args.push(
+      "-netdev",
+      "user,id=net0",
+      "-device",
+      "virtio-net-pci,netdev=net0"
+    );
+  } else {
+    args.push("-nic", "none");
+  }
   return {
     mode,
     binary: qemuBin,
     args,
     reason: useKvm ? "Ch\u1EA1y QEMU v\u1EDBi t\u0103ng t\u1ED1c ph\u1EA7n c\u1EE9ng KVM t\xF9y ch\u1ECDn." : "Ch\u1EA1y QEMU \u1EDF ch\u1EBF \u0111\u1ED9 TCG (NO KVM) t\u01B0\u01A1ng th\xEDch \u0111a n\u1EC1n t\u1EA3ng.",
-    errorCode: null
+    errorCode: null,
+    netdevMode
   };
 }
 
 // server/vmManager.ts
 var MAX_LOGS_PER_VM = 500;
+var MAX_AUTO_RESTARTS = 3;
 var VmManager = class {
   constructor() {
     this.processes = /* @__PURE__ */ new Map();
@@ -2047,6 +2120,86 @@ var VmManager = class {
     this.vmListeners = /* @__PURE__ */ new Set();
     this.watchdogTimer = null;
     this.manualStops = /* @__PURE__ */ new Set();
+    this.startInFlight = /* @__PURE__ */ new Set();
+    this.restartTimers = /* @__PURE__ */ new Map();
+    this.restartAttempts = /* @__PURE__ */ new Map();
+    this.activeNetdevModes = /* @__PURE__ */ new Map();
+  }
+  clearRestartTimer(vmId) {
+    const timer = this.restartTimers.get(vmId);
+    if (timer) {
+      clearTimeout(timer);
+      this.restartTimers.delete(vmId);
+    }
+  }
+  scheduleAutoRestart(vm) {
+    if (!vm.autoRestart || this.manualStops.has(vm.id)) return;
+    if (this.restartTimers.has(vm.id) || this.startInFlight.has(vm.id)) return;
+    const attempts = this.restartAttempts.get(vm.id) ?? 0;
+    if (attempts >= MAX_AUTO_RESTARTS) {
+      this.appendLog(
+        vm.id,
+        "event",
+        "error",
+        `[${vm.displayId}] \u0110\xE3 d\u1EEBng t\u1EF1 \u0111\u1ED9ng kh\u1EDFi \u0111\u1ED9ng l\u1EA1i sau ${MAX_AUTO_RESTARTS} l\u1EA7n th\u1EA5t b\u1EA1i li\xEAn ti\u1EBFp.`
+      );
+      return;
+    }
+    const nextAttempt = attempts + 1;
+    const delayMs = 4e3 * Math.pow(2, attempts);
+    this.restartAttempts.set(vm.id, nextAttempt);
+    this.appendLog(
+      vm.id,
+      "event",
+      "warn",
+      `[${vm.displayId}] T\u1EF1 \u0111\u1ED9ng ph\u1EE5c h\u1ED3i l\u1EA7n ${nextAttempt}/${MAX_AUTO_RESTARTS} sau ${Math.round(delayMs / 1e3)}s...`
+    );
+    const timer = setTimeout(() => {
+      this.restartTimers.delete(vm.id);
+      if (!this.manualStops.has(vm.id)) {
+        void this.startVm(vm.id, true);
+      }
+    }, delayMs);
+    this.restartTimers.set(vm.id, timer);
+  }
+  async terminateExistingProcess(vmId) {
+    const logcat = this.logcatProcesses.get(vmId);
+    if (logcat) {
+      logcat.removeAllListeners("exit");
+      try {
+        logcat.kill("SIGTERM");
+      } catch {
+      }
+      this.logcatProcesses.delete(vmId);
+    }
+    const existing = this.processes.get(vmId);
+    if (!existing) return;
+    this.processes.delete(vmId);
+    existing.removeAllListeners("exit");
+    if (existing.exitCode !== null || existing.killed) return;
+    await new Promise((resolve) => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(killTimer);
+        clearTimeout(forceTimer);
+        resolve();
+      };
+      const killTimer = setTimeout(() => {
+        try {
+          existing.kill("SIGKILL");
+        } catch {
+        }
+      }, 450);
+      const forceTimer = setTimeout(done, 800);
+      existing.once("exit", done);
+      try {
+        existing.kill("SIGTERM");
+      } catch {
+        done();
+      }
+    });
   }
   startWatchdog() {
     if (this.watchdogTimer) return;
@@ -2054,8 +2207,12 @@ var VmManager = class {
       for (const vm of store.db.vms) {
         if (vm.status === "running" && vm.startedAt) {
           vm.uptimeSeconds = Math.max(0, Math.floor((Date.now() - Date.parse(vm.startedAt)) / 1e3));
+          if (vm.uptimeSeconds >= 15 && (this.restartAttempts.get(vm.id) ?? 0) > 0) {
+            this.restartAttempts.set(vm.id, 0);
+          }
           const proc = this.processes.get(vm.id);
-          if (vm.pid && (!proc || proc.killed)) {
+          if (vm.pid && (!proc || proc.killed || proc.exitCode !== null)) {
+            this.activeNetdevModes.delete(vm.id);
             vm.status = "error";
             vm.pid = null;
             vm.cpuUsagePercent = null;
@@ -2064,10 +2221,7 @@ var VmManager = class {
             vm.lastError = "Kh\xF4ng th\u1EC3 duy tr\xEC ti\u1EBFn tr\xECnh CloudPhone. H\u1EC7 th\u1ED1ng \u0111ang t\u1EF1 ki\u1EC3m tra.";
             this.appendLog(vm.id, "qemu", "error", `[${vm.displayId}] QEMU process exited unexpectedly.`);
             this.emitVm(vm);
-            if (vm.autoRestart && !this.manualStops.has(vm.id)) {
-              this.appendLog(vm.id, "event", "warn", `[${vm.displayId}] T\u1EF1 \u0111\u1ED9ng ph\u1EE5c h\u1ED3i (auto-restart)...`);
-              void this.startVm(vm.id, true);
-            }
+            this.scheduleAutoRestart(vm);
           }
         }
       }
@@ -2078,14 +2232,27 @@ var VmManager = class {
       clearInterval(this.watchdogTimer);
       this.watchdogTimer = null;
     }
+    for (const [, timer] of this.restartTimers) {
+      clearTimeout(timer);
+    }
+    this.restartTimers.clear();
     for (const [, proc] of this.logcatProcesses) {
-      proc.kill("SIGTERM");
+      proc.removeAllListeners("exit");
+      try {
+        proc.kill("SIGTERM");
+      } catch {
+      }
     }
     this.logcatProcesses.clear();
     for (const [, proc] of this.processes) {
-      proc.kill("SIGTERM");
+      proc.removeAllListeners("exit");
+      try {
+        proc.kill("SIGTERM");
+      } catch {
+      }
     }
     this.processes.clear();
+    this.activeNetdevModes.clear();
   }
   onLog(listener) {
     this.logListeners.add(listener);
@@ -2252,127 +2419,292 @@ CloudPhone c\u1EE7a b\u1EA1n \u0111\xE3 s\u1EB5n s\xE0ng \u0111\u1EC3 kh\u1EDFi 
   async startVm(vmId, isAutoRecover = false) {
     const vm = store.db.vms.find((v) => v.id === vmId);
     if (!vm) throw new Error("Kh\xF4ng t\xECm th\u1EA5y m\xE1y \u1EA3o.");
-    this.manualStops.delete(vmId);
-    vm.status = "starting";
-    vm.lastError = null;
-    vm.lastErrorCode = null;
-    this.emitVm(vm);
-    this.appendLog(
-      vm.id,
-      "boot",
-      "info",
-      isAutoRecover ? `[${vm.displayId}] Kh\u1EDFi \u0111\u1ED9ng l\u1EA1i t\u1EF1 \u0111\u1ED9ng...` : `[${vm.displayId}] Nh\u1EADn di\u1EC7n m\xF4i tr\u01B0\u1EDDng & l\u1EF1a ch\u1ECDn runtime t\u01B0\u01A1ng th\xEDch (\u01B0u ti\xEAn NO KVM / TCG)...`
-    );
-    const caps = probeHostCapabilities();
-    const vmRoot = store.getVmRootDir(vm.id);
-    const plan = buildQemuLaunchPlan(vm, vmRoot, caps);
-    vm.runtimeMode = plan.mode;
-    this.appendLog(
-      vm.id,
-      "qemu",
-      caps.tcgAvailable ? "info" : "warn",
-      `[${vm.displayId}] QEMU=${caps.tcgAvailable ? "OK" : "MISSING"}, TCG(NO KVM)=${caps.tcgAvailable ? "OK" : "MISSING"}, KVM(optional)=${caps.kvmAvailable ? "AVAILABLE" : "NOT_PRESENT"}, Image=${caps.androidImagesFound.length > 0 ? "OK" : "MISSING"}.`
-    );
-    if (plan.mode === "unavailable" || !plan.binary && plan.mode !== "external-worker") {
-      const errorCode = plan.errorCode || "MS-VM-001";
-      const userFacingMsg = "Kh\xF4ng th\u1EC3 kh\u1EDFi \u0111\u1ED9ng CloudPhone. Vui l\xF2ng th\u1EED l\u1EA1i ho\u1EB7c li\xEAn h\u1EC7 h\u1ED7 tr\u1EE3.";
-      vm.status = "error";
-      vm.pid = null;
-      vm.startedAt = null;
-      vm.cpuUsagePercent = null;
-      vm.ramUsageMb = null;
-      vm.lastError = userFacingMsg;
-      vm.lastErrorCode = errorCode;
-      vm.runtimeNotice = userFacingMsg;
-      store.recordError(new Error(plan.reason), {
-        task: "vm_start_preflight",
-        vmId: vm.id,
-        vmDisplayId: vm.displayId,
-        userId: vm.ownerId,
-        errorCode
-      });
-      this.appendLog(vm.id, "qemu", "error", `[${vm.displayId}] [${errorCode}] ${plan.reason}`);
-      const failureMsg = buildVmFailureMessage(vm.displayId);
-      const ntf = store.pushNotification(
-        vm.ownerId,
-        "vm",
-        failureMsg.title,
-        failureMsg.body,
-        "support",
-        { vmId: vm.id, vmDisplayId: vm.displayId, actionKind: "support", actionLabel: failureMsg.actionLabel }
-      );
-      dispatchDevicePush(ntf, store.db.pushDevices);
-      this.emitVm(vm);
+    if (this.startInFlight.has(vmId)) {
       return vm;
     }
-    if (plan.mode === "external-worker") {
-      const workerUrl = process.env.VM_WORKER_URL?.trim() || "";
-      try {
-        const healthUrl = workerUrl.endsWith("/") ? `${workerUrl}health` : `${workerUrl}/health`;
-        const ctrl = new AbortController();
-        const timer = setTimeout(() => ctrl.abort(), 3500);
-        try {
-          const resp = await fetch(healthUrl, { method: "GET", signal: ctrl.signal });
-          if (!resp.ok) {
-            throw new Error(`External VM worker returned HTTP ${resp.status}`);
-          }
-        } finally {
-          clearTimeout(timer);
-        }
-        this.appendLog(vm.id, "event", "info", `[${vm.displayId}] ${plan.reason}`);
-        vm.status = "running";
-        vm.startedAt = (/* @__PURE__ */ new Date()).toISOString();
-        vm.runtimeNotice = plan.reason;
-        this.emitVm(vm);
-        return vm;
-      } catch (err) {
-        const detail = err instanceof Error ? err.message : "External VM worker unreachable";
+    this.startInFlight.add(vmId);
+    this.clearRestartTimer(vmId);
+    this.manualStops.delete(vmId);
+    if (!isAutoRecover) {
+      this.restartAttempts.set(vmId, 0);
+    }
+    try {
+      vm.status = "starting";
+      vm.lastError = null;
+      vm.lastErrorCode = null;
+      this.emitVm(vm);
+      this.appendLog(
+        vm.id,
+        "boot",
+        "info",
+        isAutoRecover ? `[${vm.displayId}] Kh\u1EDFi \u0111\u1ED9ng l\u1EA1i t\u1EF1 \u0111\u1ED9ng...` : `[${vm.displayId}] Nh\u1EADn di\u1EC7n m\xF4i tr\u01B0\u1EDDng & l\u1EF1a ch\u1ECDn runtime t\u01B0\u01A1ng th\xEDch (\u01B0u ti\xEAn NO KVM / TCG)...`
+      );
+      const caps = probeHostCapabilities();
+      const vmRoot = store.getVmRootDir(vm.id);
+      const plan = buildQemuLaunchPlan(vm, vmRoot, caps);
+      vm.runtimeMode = plan.mode;
+      this.appendLog(
+        vm.id,
+        "qemu",
+        caps.tcgAvailable ? "info" : "warn",
+        `[${vm.displayId}] QEMU=${caps.tcgAvailable ? "OK" : "MISSING"}, TCG(NO KVM)=${caps.tcgAvailable ? "OK" : "MISSING"}, KVM(optional)=${caps.kvmAvailable ? "AVAILABLE" : "NOT_PRESENT"}, Image=${caps.androidImagesFound.length > 0 ? "OK" : "MISSING"}.`
+      );
+      if (plan.mode === "unavailable" || !plan.binary && plan.mode !== "external-worker") {
+        const errorCode = plan.errorCode || "MS-VM-001";
+        const userFacingMsg = "Kh\xF4ng th\u1EC3 kh\u1EDFi \u0111\u1ED9ng CloudPhone. Vui l\xF2ng th\u1EED l\u1EA1i ho\u1EB7c li\xEAn h\u1EC7 h\u1ED7 tr\u1EE3.";
         vm.status = "error";
         vm.pid = null;
         vm.startedAt = null;
-        vm.lastErrorCode = "MS-VM-001";
-        vm.lastError = "Kh\xF4ng th\u1EC3 kh\u1EDFi \u0111\u1ED9ng CloudPhone. Vui l\xF2ng th\u1EED l\u1EA1i ho\u1EB7c li\xEAn h\u1EC7 h\u1ED7 tr\u1EE3.";
-        vm.runtimeNotice = vm.lastError;
-        store.recordError(new Error(detail), {
-          task: "vm_start_external_worker",
+        vm.cpuUsagePercent = null;
+        vm.ramUsageMb = null;
+        vm.lastError = userFacingMsg;
+        vm.lastErrorCode = errorCode;
+        vm.runtimeNotice = userFacingMsg;
+        store.recordError(new Error(plan.reason), {
+          task: "vm_start_preflight",
           vmId: vm.id,
           vmDisplayId: vm.displayId,
           userId: vm.ownerId,
-          errorCode: "MS-VM-001"
+          errorCode
         });
-        this.appendLog(vm.id, "qemu", "error", `[${vm.displayId}] [MS-VM-001] ${detail}`);
+        this.appendLog(vm.id, "qemu", "error", `[${vm.displayId}] [${errorCode}] ${plan.reason}`);
+        const failureMsg = buildVmFailureMessage(vm.displayId);
+        const ntf = store.pushNotification(
+          vm.ownerId,
+          "vm",
+          failureMsg.title,
+          failureMsg.body,
+          "support",
+          { vmId: vm.id, vmDisplayId: vm.displayId, actionKind: "support", actionLabel: failureMsg.actionLabel }
+        );
+        dispatchDevicePush(ntf, store.db.pushDevices);
         this.emitVm(vm);
         return vm;
       }
-    }
-    try {
-      const resolvedBin = resolveRuntimeBinary(plan.binary);
-      const child = spawn(resolvedBin, plan.args, {
-        shell: false,
-        stdio: ["ignore", "pipe", "pipe"]
-      });
-      this.processes.set(vm.id, child);
-      let spawnFailed = null;
-      let earlyStderr = "";
-      child.once("error", (err) => {
-        spawnFailed = err;
-      });
-      child.stdout?.on("data", (chunk) => {
-        for (const line of chunk.toString("utf8").split(/\r?\n/)) {
-          if (line.trim()) this.appendLog(vm.id, "qemu", "info", line.trim());
+      if (plan.mode === "external-worker") {
+        const workerUrl = process.env.VM_WORKER_URL?.trim() || "";
+        try {
+          const healthUrl = workerUrl.endsWith("/") ? `${workerUrl}health` : `${workerUrl}/health`;
+          const ctrl = new AbortController();
+          const timer = setTimeout(() => ctrl.abort(), 3500);
+          try {
+            const resp = await fetch(healthUrl, { method: "GET", signal: ctrl.signal });
+            if (!resp.ok) {
+              throw new Error(`External VM worker returned HTTP ${resp.status}`);
+            }
+          } finally {
+            clearTimeout(timer);
+          }
+          this.appendLog(vm.id, "event", "info", `[${vm.displayId}] ${plan.reason}`);
+          vm.status = "running";
+          vm.startedAt = (/* @__PURE__ */ new Date()).toISOString();
+          vm.runtimeNotice = plan.reason;
+          this.emitVm(vm);
+          return vm;
+        } catch (err) {
+          const detail = err instanceof Error ? err.message : "External VM worker unreachable";
+          vm.status = "error";
+          vm.pid = null;
+          vm.startedAt = null;
+          vm.lastErrorCode = "MS-VM-001";
+          vm.lastError = "Kh\xF4ng th\u1EC3 kh\u1EDFi \u0111\u1ED9ng CloudPhone. Vui l\xF2ng th\u1EED l\u1EA1i ho\u1EB7c li\xEAn h\u1EC7 h\u1ED7 tr\u1EE3.";
+          vm.runtimeNotice = vm.lastError;
+          store.recordError(new Error(detail), {
+            task: "vm_start_external_worker",
+            vmId: vm.id,
+            vmDisplayId: vm.displayId,
+            userId: vm.ownerId,
+            errorCode: "MS-VM-001"
+          });
+          this.appendLog(vm.id, "qemu", "error", `[${vm.displayId}] [MS-VM-001] ${detail}`);
+          this.emitVm(vm);
+          return vm;
         }
-      });
-      child.stderr?.on("data", (chunk) => {
-        const text = chunk.toString("utf8");
-        if (earlyStderr.length < 1024) earlyStderr += text;
-        for (const line of text.split(/\r?\n/)) {
-          if (line.trim()) this.appendLog(vm.id, "qemu", "warn", line.trim());
+      }
+      await this.terminateExistingProcess(vm.id);
+      if (this.manualStops.has(vm.id)) {
+        vm.status = "stopped";
+        this.emitVm(vm);
+        return vm;
+      }
+      const reservedAdb = /* @__PURE__ */ new Set();
+      const reservedVnc = /* @__PURE__ */ new Set();
+      for (const other of store.db.vms) {
+        if (other.id !== vm.id && (other.status === "running" || other.status === "starting")) {
+          if (other.adbPort) reservedAdb.add(other.adbPort);
+          if (other.vncPort) reservedVnc.add(other.vncPort);
         }
-      });
-      await new Promise((resolve) => setTimeout(resolve, 700));
-      if (spawnFailed || child.exitCode !== null || child.killed) {
+      }
+      const preferredAdb = vm.adbPort || 5555;
+      const preferredVnc = vm.vncPort || 5900;
+      let activeAdbPort = await findAvailableLocalPort(preferredAdb, "127.0.0.1", reservedAdb, 200);
+      let activeVncPort = await findAvailableLocalPort(preferredVnc, "127.0.0.1", reservedVnc, 100);
+      if (activeAdbPort !== preferredAdb) {
+        this.appendLog(
+          vm.id,
+          "qemu",
+          "warn",
+          `[${vm.displayId}] C\u1ED5ng ADB hostfwd ${preferredAdb} \u0111ang b\u1EADn \u2014 t\u1EF1 \u0111\u1ED9ng chuy\u1EC3n sang c\u1ED5ng tr\u1ED1ng ${activeAdbPort}.`
+        );
+      }
+      if (activeVncPort !== preferredVnc) {
+        this.appendLog(
+          vm.id,
+          "qemu",
+          "warn",
+          `[${vm.displayId}] C\u1ED5ng VNC ${preferredVnc} \u0111ang b\u1EADn \u2014 t\u1EF1 \u0111\u1ED9ng chuy\u1EC3n sang c\u1ED5ng tr\u1ED1ng ${activeVncPort}.`
+        );
+      }
+      const candidateBiosDir = path5.join(RUNTIME_DIR, "share", "qemu");
+      const biosDir = fs5.existsSync(candidateBiosDir) ? candidateBiosDir : null;
+      let activeNetdevMode = "user-hostfwd";
+      let enableVnc = true;
+      let triedAltHostFwd = false;
+      let triedAltVnc = false;
+      let lastDetail = "";
+      let activeChild = null;
+      let activePlan = plan;
+      for (let attempt = 1; attempt <= 6; attempt++) {
+        if (this.manualStops.has(vm.id)) break;
+        activePlan = buildQemuLaunchPlan(vm, vmRoot, caps, {
+          adbPort: activeAdbPort,
+          vncPort: activeVncPort,
+          netdevMode: activeNetdevMode,
+          biosDir,
+          enableVnc
+        });
+        const resolvedBin = resolveRuntimeBinary(activePlan.binary);
+        const child = spawn(resolvedBin, activePlan.args, {
+          shell: false,
+          stdio: ["ignore", "pipe", "pipe"]
+        });
+        this.processes.set(vm.id, child);
+        let spawnFailed = null;
+        let earlyStderr = "";
+        let earlyExited = false;
+        await new Promise((resolve) => {
+          let settled = false;
+          const finish = () => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(aliveTimer);
+            resolve();
+          };
+          const aliveTimer = setTimeout(finish, 700);
+          child.once("error", (err) => {
+            spawnFailed = err;
+            earlyExited = true;
+            finish();
+          });
+          child.once("exit", () => {
+            earlyExited = true;
+            finish();
+          });
+          child.stdout?.on("data", (chunk) => {
+            for (const line of chunk.toString("utf8").split(/\r?\n/)) {
+              if (line.trim()) this.appendLog(vm.id, "qemu", "info", line.trim());
+            }
+          });
+          child.stderr?.on("data", (chunk) => {
+            const text = chunk.toString("utf8");
+            if (earlyStderr.length < 2048) earlyStderr += text;
+            for (const line of text.split(/\r?\n/)) {
+              if (line.trim()) this.appendLog(vm.id, "qemu", "warn", line.trim());
+            }
+          });
+        });
+        if (!earlyExited && !spawnFailed && child.exitCode === null && !child.killed) {
+          activeChild = child;
+          break;
+        }
         this.processes.delete(vm.id);
-        const detail = spawnFailed?.message || earlyStderr.trim() || `QEMU tho\xE1t s\u1EDBm v\u1EDBi m\xE3 ${child.exitCode ?? "unknown"}.`;
+        child.removeAllListeners("exit");
+        lastDetail = spawnFailed?.message || earlyStderr.trim() || `QEMU tho\xE1t s\u1EDBm v\u1EDBi m\xE3 ${child.exitCode ?? "unknown"}.`;
+        if (activeNetdevMode === "user-hostfwd" && isHostFwdError(lastDetail)) {
+          if (!triedAltHostFwd) {
+            triedAltHostFwd = true;
+            reservedAdb.add(activeAdbPort);
+            activeAdbPort = await findAvailableLocalPort(
+              activeAdbPort + 2,
+              "127.0.0.1",
+              reservedAdb,
+              200
+            );
+            this.appendLog(
+              vm.id,
+              "qemu",
+              "warn",
+              `[${vm.displayId}] Kh\xF4ng th\u1EC3 m\u1EDF hostfwd ADB \u2014 th\u1EED l\u1EA1i v\u1EDBi c\u1ED5ng tr\u1ED1ng ${activeAdbPort}...`
+            );
+            continue;
+          }
+          activeNetdevMode = "user";
+          this.appendLog(
+            vm.id,
+            "qemu",
+            "warn",
+            `[${vm.displayId}] Host ch\u1EB7n hostfwd \u2014 chuy\u1EC3n sang -netdev user,id=net0 (gi\u1EEF m\u1EA1ng ngo\xE0i, t\u1EA1m t\u1EAFt c\u1ED5ng ADB forward).`
+          );
+          continue;
+        }
+        if (activeNetdevMode === "user" && isNetdevUserError(lastDetail)) {
+          activeNetdevMode = "none";
+          this.appendLog(
+            vm.id,
+            "qemu",
+            "warn",
+            `[${vm.displayId}] -netdev user kh\xF4ng kh\u1EA3 d\u1EE5ng tr\xEAn m\xF4i tr\u01B0\u1EDDng n\xE0y \u2014 th\u1EED kh\u1EDFi \u0111\u1ED9ng v\u1EDBi -nic none.`
+          );
+          continue;
+        }
+        if (enableVnc && isVncUnsupportedError(lastDetail)) {
+          enableVnc = false;
+          this.appendLog(
+            vm.id,
+            "qemu",
+            "warn",
+            `[${vm.displayId}] B\u1EA3n QEMU n\xE0y kh\xF4ng h\u1ED7 tr\u1EE3 -vnc \u2014 t\u1EF1 \u0111\u1ED9ng chuy\u1EC3n sang ch\u1EBF \u0111\u1ED9 headless (-display none).`
+          );
+          continue;
+        }
+        if (enableVnc && isVncPortError(lastDetail) && !triedAltVnc) {
+          triedAltVnc = true;
+          reservedVnc.add(activeVncPort);
+          activeVncPort = await findAvailableLocalPort(
+            activeVncPort + 1,
+            "127.0.0.1",
+            reservedVnc,
+            100
+          );
+          this.appendLog(
+            vm.id,
+            "qemu",
+            "warn",
+            `[${vm.displayId}] C\u1ED5ng VNC b\u1ECB l\u1ED7i \u2014 th\u1EED l\u1EA1i v\u1EDBi c\u1ED5ng VNC ${activeVncPort}...`
+          );
+          continue;
+        }
+        break;
+      }
+      if (this.manualStops.has(vm.id)) {
+        if (activeChild) {
+          activeChild.removeAllListeners("exit");
+          try {
+            activeChild.kill("SIGTERM");
+          } catch {
+          }
+          this.processes.delete(vm.id);
+        }
+        this.activeNetdevModes.delete(vm.id);
+        vm.status = "stopped";
+        vm.pid = null;
+        vm.startedAt = null;
+        this.emitVm(vm);
+        return vm;
+      }
+      if (!activeChild) {
+        this.activeNetdevModes.delete(vm.id);
+        const detail = lastDetail || "QEMU tho\xE1t s\u1EDBm kh\xF4ng r\xF5 nguy\xEAn nh\xE2n.";
         vm.status = "error";
         vm.pid = null;
         vm.startedAt = null;
@@ -2390,14 +2722,30 @@ CloudPhone c\u1EE7a b\u1EA1n \u0111\xE3 s\u1EB5n s\xE0ng \u0111\u1EC3 kh\u1EDFi 
         this.emitVm(vm);
         return vm;
       }
-      vm.pid = child.pid || null;
+      this.activeNetdevModes.set(vm.id, activeNetdevMode);
+      vm.adbPort = activeAdbPort;
+      vm.vncPort = activeVncPort;
+      vm.pid = activeChild.pid || null;
       vm.status = "running";
       vm.startedAt = (/* @__PURE__ */ new Date()).toISOString();
       vm.uptimeSeconds = 0;
-      vm.runtimeNotice = plan.mode === "qemu-tcg" ? "\u0110ang ch\u1EA1y b\u1EB1ng QEMU TCG (NO KVM) \u2014 hi\u1EC7u n\u0103ng c\xF3 th\u1EC3 th\u1EA5p h\u01A1n t\u0103ng t\u1ED1c ph\u1EA7n c\u1EE9ng." : null;
+      const notices = [];
+      if (activePlan.mode === "qemu-tcg") {
+        notices.push("\u0110ang ch\u1EA1y b\u1EB1ng QEMU TCG (NO KVM) \u2014 hi\u1EC7u n\u0103ng c\xF3 th\u1EC3 th\u1EA5p h\u01A1n t\u0103ng t\u1ED1c ph\u1EA7n c\u1EE9ng.");
+      }
+      if (activeNetdevMode === "user") {
+        notices.push("\u0110ang d\xF9ng -netdev user kh\xF4ng c\xF3 hostfwd (c\u1ED5ng ADB forward t\u1EA1m t\u1EAFt tr\xEAn host n\xE0y).");
+      } else if (activeNetdevMode === "none") {
+        notices.push("\u0110ang ch\u1EA1y v\u1EDBi -nic none (kh\xF4ng g\u1EAFn m\u1EA1ng \u1EA3o QEMU do h\u1EA1n ch\u1EBF host).");
+      }
+      vm.runtimeNotice = notices.length > 0 ? notices.join(" ") : null;
       vm.lastErrorCode = null;
-      child.on("exit", (code, signal) => {
-        this.processes.delete(vm.id);
+      vm.lastError = null;
+      activeChild.on("exit", (code, signal) => {
+        if (this.processes.get(vm.id) === activeChild) {
+          this.processes.delete(vm.id);
+        }
+        this.activeNetdevModes.delete(vm.id);
         this.appendLog(
           vm.id,
           "qemu",
@@ -2417,11 +2765,7 @@ CloudPhone c\u1EE7a b\u1EA1n \u0111\xE3 s\u1EB5n s\xE0ng \u0111\u1EC3 kh\u1EDFi 
           current.status = "error";
           current.lastErrorCode = "MS-VM-002";
           current.lastError = "Kh\xF4ng th\u1EC3 duy tr\xEC CloudPhone. Vui l\xF2ng th\u1EED l\u1EA1i ho\u1EB7c li\xEAn h\u1EC7 h\u1ED7 tr\u1EE3.";
-          if (current.autoRestart) {
-            setTimeout(() => {
-              if (!this.manualStops.has(vm.id)) void this.startVm(vm.id, true);
-            }, 4e3);
-          }
+          this.scheduleAutoRestart(current);
         }
         this.emitVm(current);
       });
@@ -2429,22 +2773,23 @@ CloudPhone c\u1EE7a b\u1EA1n \u0111\xE3 s\u1EB5n s\xE0ng \u0111\u1EC3 kh\u1EDFi 
         vm.id,
         "event",
         "info",
-        `[${vm.displayId}] \u0110\xE3 kh\u1EDFi \u0111\u1ED9ng (${plan.mode}, PID=${vm.pid}).`
+        `[${vm.displayId}] \u0110\xE3 kh\u1EDFi \u0111\u1ED9ng (${activePlan.mode}, netdev=${activeNetdevMode}, PID=${vm.pid}).`
       );
-      if (caps.adbAvailable && vm.adbPort) {
+      if (caps.adbAvailable && activeNetdevMode === "user-hostfwd" && vm.adbPort) {
         this.attachAdbLogcat(vm.id, vm.adbPort);
       }
       store.pushNotification(
         vm.ownerId,
         "vm",
         "M\xE1y \u1EA3o \u0111\xE3 kh\u1EDFi \u0111\u1ED9ng",
-        `"${vm.name}" (${vm.displayId}) \u0111ang ch\u1EA1y b\u1EB1ng ${plan.mode}.`,
+        `"${vm.name}" (${vm.displayId}) \u0111ang ch\u1EA1y b\u1EB1ng ${activePlan.mode}.`,
         "vm",
         { vmDisplayId: vm.displayId }
       );
       this.emitVm(vm);
       return vm;
     } catch (err) {
+      this.activeNetdevModes.delete(vm.id);
       store.recordError(err, {
         task: "qemu_spawn",
         vmId: vm.id,
@@ -2468,6 +2813,8 @@ CloudPhone c\u1EE7a b\u1EA1n \u0111\xE3 s\u1EB5n s\xE0ng \u0111\u1EC3 kh\u1EDFi 
       dispatchDevicePush(ntf, store.db.pushDevices);
       this.emitVm(vm);
       return vm;
+    } finally {
+      this.startInFlight.delete(vmId);
     }
   }
   attachAdbLogcat(vmId, adbPort) {
@@ -2500,16 +2847,27 @@ CloudPhone c\u1EE7a b\u1EA1n \u0111\xE3 s\u1EB5n s\xE0ng \u0111\u1EC3 kh\u1EDFi 
     const vm = store.db.vms.find((v) => v.id === vmId);
     if (!vm) throw new Error("Kh\xF4ng t\xECm th\u1EA5y m\xE1y \u1EA3o.");
     this.manualStops.add(vmId);
+    this.clearRestartTimer(vmId);
+    this.restartAttempts.set(vmId, 0);
+    this.activeNetdevModes.delete(vmId);
     vm.status = "stopping";
     this.emitVm(vm);
     const logcat = this.logcatProcesses.get(vmId);
     if (logcat) {
-      logcat.kill("SIGTERM");
+      logcat.removeAllListeners("exit");
+      try {
+        logcat.kill("SIGTERM");
+      } catch {
+      }
       this.logcatProcesses.delete(vmId);
     }
     const proc = this.processes.get(vmId);
     if (proc) {
-      proc.kill("SIGTERM");
+      proc.removeAllListeners("exit");
+      try {
+        proc.kill("SIGTERM");
+      } catch {
+      }
       this.processes.delete(vmId);
     }
     vm.status = "stopped";
@@ -2718,7 +3076,8 @@ CloudPhone c\u1EE7a b\u1EA1n \u0111\xE3 s\u1EB5n s\xE0ng \u0111\u1EC3 kh\u1EDFi 
     const vm = store.db.vms.find((v) => v.id === vmId);
     if (!vm) return { forwarded: false, reason: "Kh\xF4ng t\xECm th\u1EA5y m\xE1y \u1EA3o." };
     const caps = probeHostCapabilities();
-    if (vm.status !== "running" || !caps.adbAvailable || !vm.adbPort) {
+    const netdevMode = this.activeNetdevModes.get(vm.id);
+    if (vm.status !== "running" || !caps.adbAvailable || !vm.adbPort || netdevMode && netdevMode !== "user-hostfwd") {
       if (payload.type !== "pointer_move") {
         this.appendLog(
           vm.id,
@@ -2971,25 +3330,25 @@ var ProxyManager = class {
   }
   getAdminNetworkOverview() {
     const vms = store.db.vms.map((vm) => {
-      const net2 = this.ensureVmNetwork(vm);
+      const net3 = this.ensureVmNetwork(vm);
       return {
         vmId: vm.id,
         displayId: vm.displayId,
         name: vm.name,
         ownerUsername: vm.ownerUsername,
         status: vm.status,
-        networkStatus: net2.status,
-        currentIp: net2.currentIp ? `${net2.currentIp}${net2.currentPort ? `:${net2.currentPort}` : ""}` : null,
-        protocol: net2.currentProtocol,
-        country: net2.currentCountry,
-        provider: net2.currentProvider,
-        outboundIp: net2.outboundIp,
-        outboundVerified: net2.outboundVerified,
-        latencyMs: net2.latencyMs,
-        lastCheckedAt: net2.lastCheckedAt,
-        lastErrorCode: net2.lastErrorCode,
-        lastErrorDetail: net2.lastErrorDetail,
-        userKeptCurrent: net2.userKeptCurrent
+        networkStatus: net3.status,
+        currentIp: net3.currentIp ? `${net3.currentIp}${net3.currentPort ? `:${net3.currentPort}` : ""}` : null,
+        protocol: net3.currentProtocol,
+        country: net3.currentCountry,
+        provider: net3.currentProvider,
+        outboundIp: net3.outboundIp,
+        outboundVerified: net3.outboundVerified,
+        latencyMs: net3.latencyMs,
+        lastCheckedAt: net3.lastCheckedAt,
+        lastErrorCode: net3.lastErrorCode,
+        lastErrorDetail: net3.lastErrorDetail,
+        userKeptCurrent: net3.userKeptCurrent
       };
     });
     const errors = store.db.networkHistory.filter((h) => h.verificationResult === "failed" || h.errorCode).slice(0, 100);
@@ -3060,20 +3419,20 @@ var ProxyManager = class {
     return store.db.networkHistory.filter((h) => ownedVmIds.has(h.vmId));
   }
   getPendingWarning(vm) {
-    const net2 = this.ensureVmNetwork(vm);
-    if (!net2.enabled || !net2.currentIp || net2.status === "Online" || net2.status === "Unassigned" || net2.status === "Checking") {
+    const net3 = this.ensureVmNetwork(vm);
+    if (!net3.enabled || !net3.currentIp || net3.status === "Online" || net3.status === "Unassigned" || net3.status === "Checking") {
       return null;
     }
-    const statusMapped = net2.status === "Timeout" ? "Timeout" : net2.status === "Offline" ? "Offline" : "Error";
+    const statusMapped = net3.status === "Timeout" ? "Timeout" : net3.status === "Offline" ? "Offline" : "Error";
     return {
       vmId: vm.id,
       vmName: vm.name,
       vmDisplayId: vm.displayId,
-      currentIp: `${net2.currentIp}${net2.currentPort ? `:${net2.currentPort}` : ""}`,
+      currentIp: `${net3.currentIp}${net3.currentPort ? `:${net3.currentPort}` : ""}`,
       status: statusMapped,
-      errorCode: net2.lastErrorCode || "MS-NET-401",
-      detail: net2.lastErrorDetail || PROXY_FAILURE_META[net2.lastErrorCode || "MS-NET-401"].label,
-      detectedAt: net2.lastCheckedAt || (/* @__PURE__ */ new Date()).toISOString()
+      errorCode: net3.lastErrorCode || "MS-NET-401",
+      detail: net3.lastErrorDetail || PROXY_FAILURE_META[net3.lastErrorCode || "MS-NET-401"].label,
+      detectedAt: net3.lastCheckedAt || (/* @__PURE__ */ new Date()).toISOString()
     };
   }
   writeVmProxyFile(vm) {
@@ -3081,17 +3440,17 @@ var ProxyManager = class {
       const vmRoot = store.getVmRootDir(vm.id);
       if (!fs6.existsSync(vmRoot)) fs6.mkdirSync(vmRoot, { recursive: true });
       const filePath = path6.join(vmRoot, "network-proxy.json");
-      const net2 = this.ensureVmNetwork(vm);
+      const net3 = this.ensureVmNetwork(vm);
       const payload = {
         vmId: vm.id,
         vmDisplayId: vm.displayId,
-        enabled: net2.enabled,
-        host: net2.currentIp,
-        port: net2.currentPort,
-        protocol: net2.currentProtocol,
+        enabled: net3.enabled,
+        host: net3.currentIp,
+        port: net3.currentPort,
+        protocol: net3.currentProtocol,
         fallbackToHostBlocked: true,
-        outboundVerified: net2.outboundVerified,
-        outboundIp: net2.outboundIp,
+        outboundVerified: net3.outboundVerified,
+        outboundIp: net3.outboundIp,
         updatedAt: (/* @__PURE__ */ new Date()).toISOString()
       };
       fs6.writeFileSync(filePath, JSON.stringify(payload, null, 2), "utf8");
@@ -3101,10 +3460,10 @@ var ProxyManager = class {
     }
   }
   tryApplyAdbProxy(vm) {
-    const net2 = this.ensureVmNetwork(vm);
+    const net3 = this.ensureVmNetwork(vm);
     if (vm.status !== "running" || !vm.adbPort || !vm.pid) return;
     const adbBin = process.env.ADB_BIN || "adb";
-    const proxySpec = net2.enabled && net2.currentIp && net2.currentPort ? `${net2.currentIp}:${net2.currentPort}` : ":0";
+    const proxySpec = net3.enabled && net3.currentIp && net3.currentPort ? `${net3.currentIp}:${net3.currentPort}` : ":0";
     execFile(
       adbBin,
       ["-s", `127.0.0.1:${vm.adbPort}`, "shell", "settings", "put", "global", "http_proxy", proxySpec],
@@ -3130,8 +3489,8 @@ var ProxyManager = class {
   }
   async runPeriodicSweep() {
     for (const vm of store.db.vms) {
-      const net2 = this.ensureVmNetwork(vm);
-      if (!net2.enabled || !net2.currentIp || !net2.currentPort) continue;
+      const net3 = this.ensureVmNetwork(vm);
+      if (!net3.enabled || !net3.currentIp || !net3.currentPort) continue;
       try {
         await this.checkVmProxyNow(vm.id, { fromMonitor: true });
       } catch (err) {
@@ -3152,8 +3511,8 @@ var ProxyManager = class {
   async checkVmProxyNow(vmId, options = {}) {
     const vm = store.db.vms.find((v) => v.id === vmId);
     if (!vm) throw new Error("Kh\xF4ng t\xECm th\u1EA5y m\xE1y CloudPhone.");
-    const net2 = this.ensureVmNetwork(vm);
-    if (!net2.enabled || !net2.currentIp || !net2.currentPort) {
+    const net3 = this.ensureVmNetwork(vm);
+    if (!net3.enabled || !net3.currentIp || !net3.currentPort) {
       return { vm, probe: null, warning: null };
     }
     if (this.checkingVmIds.has(vmId)) {
@@ -3163,107 +3522,107 @@ var ProxyManager = class {
     try {
       const secret = store.db.proxySecretsByVm[vmId] || {};
       const record = {
-        id: net2.currentProxyId || `assigned-${vm.id}`,
-        ip: net2.currentIp,
-        port: net2.currentPort,
-        country: net2.currentCountry || "Kh\xF4ng r\xF5",
-        protocol: net2.currentProtocol || "http",
-        provider: net2.currentProvider || "Manual",
-        expiresAt: net2.expiresAt,
+        id: net3.currentProxyId || `assigned-${vm.id}`,
+        ip: net3.currentIp,
+        port: net3.currentPort,
+        country: net3.currentCountry || "Kh\xF4ng r\xF5",
+        protocol: net3.currentProtocol || "http",
+        provider: net3.currentProvider || "Manual",
+        expiresAt: net3.expiresAt,
         enabled: true,
         username: secret.username,
         password: secret.password,
-        createdAt: net2.lastCheckedAt || (/* @__PURE__ */ new Date()).toISOString(),
-        lastCheckedAt: net2.lastCheckedAt,
-        lastLatencyMs: net2.latencyMs,
+        createdAt: net3.lastCheckedAt || (/* @__PURE__ */ new Date()).toISOString(),
+        lastCheckedAt: net3.lastCheckedAt,
+        lastLatencyMs: net3.latencyMs,
         lastStatus: "checking",
-        lastErrorCode: net2.lastErrorCode,
-        lastErrorMessage: net2.lastErrorDetail
+        lastErrorCode: net3.lastErrorCode,
+        lastErrorMessage: net3.lastErrorDetail
       };
-      const prevStatus = net2.status;
-      net2.status = "Checking";
+      const prevStatus = net3.status;
+      net3.status = "Checking";
       vmManager.emitVm(vm);
       const probeRunner = options.probeFn || probeProxyReal;
       const probe = await probeRunner(record, {
         timeoutMs: 6e3,
-        latencyThresholdMs: net2.latencyThresholdMs || this.getDefaultLatencyThresholdMs()
+        latencyThresholdMs: net3.latencyThresholdMs || this.getDefaultLatencyThresholdMs()
       });
-      const evaluation = evaluateFailureConfirmation(probe, net2.consecutiveFailures, 2);
+      const evaluation = evaluateFailureConfirmation(probe, net3.consecutiveFailures, 2);
       const nowIso = (/* @__PURE__ */ new Date()).toISOString();
-      net2.lastCheckedAt = nowIso;
-      net2.latencyMs = probe.latencyMs;
-      net2.consecutiveFailures = evaluation.nextConsecutiveFailures;
+      net3.lastCheckedAt = nowIso;
+      net3.latencyMs = probe.latencyMs;
+      net3.consecutiveFailures = evaluation.nextConsecutiveFailures;
       if (probe.ok) {
-        net2.status = "Online";
-        net2.lastErrorCode = null;
-        net2.lastErrorDetail = null;
-        net2.outboundVerified = probe.outboundVerified;
-        net2.outboundIp = probe.outboundIp;
-        net2.internetMayBeBlocked = false;
-        net2.userKeptCurrent = false;
-        net2.keepCurrentReason = null;
+        net3.status = "Online";
+        net3.lastErrorCode = null;
+        net3.lastErrorDetail = null;
+        net3.outboundVerified = probe.outboundVerified;
+        net3.outboundIp = probe.outboundIp;
+        net3.internetMayBeBlocked = false;
+        net3.userKeptCurrent = false;
+        net3.keepCurrentReason = null;
         if (prevStatus !== "Online") {
           vmManager.appendLog(
             vm.id,
             "network",
             "info",
-            `[${vm.displayId}] Proxy ${net2.currentIp}:${net2.currentPort} ho\u1EA1t \u0111\u1ED9ng tr\u1EDF l\u1EA1i (${probe.latencyMs ?? "?"}ms, outbound=${probe.outboundIp}).`
+            `[${vm.displayId}] Proxy ${net3.currentIp}:${net3.currentPort} ho\u1EA1t \u0111\u1ED9ng tr\u1EDF l\u1EA1i (${probe.latencyMs ?? "?"}ms, outbound=${probe.outboundIp}).`
           );
         }
         vmManager.emitVm(vm);
         return { vm, probe, warning: null };
       }
-      net2.lastErrorCode = probe.errorCode || "MS-NET-401";
-      net2.lastErrorDetail = redactProxySecrets(probe.errorMessage || "Proxy kh\xF4ng ph\u1EA3n h\u1ED3i.");
-      net2.outboundVerified = false;
-      net2.outboundIp = null;
+      net3.lastErrorCode = probe.errorCode || "MS-NET-401";
+      net3.lastErrorDetail = redactProxySecrets(probe.errorMessage || "Proxy kh\xF4ng ph\u1EA3n h\u1ED3i.");
+      net3.outboundVerified = false;
+      net3.outboundIp = null;
       if (!evaluation.confirmedFailure) {
-        net2.status = prevStatus === "Online" ? "Online" : evaluation.displayStatus;
+        net3.status = prevStatus === "Online" ? "Online" : evaluation.displayStatus;
         vmManager.appendLog(
           vm.id,
           "network",
           "warn",
-          `[${vm.displayId}] C\u1EA3nh b\xE1o t\u1EA1m th\u1EDDi khi ki\u1EC3m tra proxy (${net2.lastErrorCode}). S\u1EBD x\xE1c minh l\u1EA1i \u0111\u1EC3 tr\xE1nh b\xE1o sai.`
+          `[${vm.displayId}] C\u1EA3nh b\xE1o t\u1EA1m th\u1EDDi khi ki\u1EC3m tra proxy (${net3.lastErrorCode}). S\u1EBD x\xE1c minh l\u1EA1i \u0111\u1EC3 tr\xE1nh b\xE1o sai.`
         );
         vmManager.emitVm(vm);
         return { vm, probe, warning: null };
       }
-      net2.status = evaluation.displayStatus;
-      net2.internetMayBeBlocked = true;
+      net3.status = evaluation.displayStatus;
+      net3.internetMayBeBlocked = true;
       const warning = this.getPendingWarning(vm);
       vmManager.appendLog(
         vm.id,
         "network",
         "error",
-        `[${vm.displayId}] [${net2.lastErrorCode}] Proxy ${net2.currentIp}:${net2.currentPort} l\u1ED7i (${net2.status}): ${net2.lastErrorDetail}. Ch\u1EDD ng\u01B0\u1EDDi d\xF9ng quy\u1EBFt \u0111\u1ECBnh \u0111\u1ED5i IP.`
+        `[${vm.displayId}] [${net3.lastErrorCode}] Proxy ${net3.currentIp}:${net3.currentPort} l\u1ED7i (${net3.status}): ${net3.lastErrorDetail}. Ch\u1EDD ng\u01B0\u1EDDi d\xF9ng quy\u1EBFt \u0111\u1ECBnh \u0111\u1ED5i IP.`
       );
       this.recordHistory({
         vmId: vm.id,
         vmDisplayId: vm.displayId,
         vmName: vm.name,
-        oldIp: `${net2.currentIp}:${net2.currentPort}`,
+        oldIp: `${net3.currentIp}:${net3.currentPort}`,
         newIp: null,
-        reason: `Ki\u1EC3m tra \u0111\u1ECBnh k\u1EF3 ph\xE1t hi\u1EC7n l\u1ED7i: ${net2.lastErrorDetail}`,
+        reason: `Ki\u1EC3m tra \u0111\u1ECBnh k\u1EF3 ph\xE1t hi\u1EC7n l\u1ED7i: ${net3.lastErrorDetail}`,
         actor: options.fromMonitor ? "H\u1EC7 th\u1ED1ng gi\xE1m s\xE1t" : "Ki\u1EC3m tra th\u1EE7 c\xF4ng",
         actorId: "system",
         action: "check_failed",
         verificationResult: "failed",
-        connectionStatus: net2.status,
-        errorCode: net2.lastErrorCode,
+        connectionStatus: net3.status,
+        errorCode: net3.lastErrorCode,
         latencyMs: probe.latencyMs
       });
-      const shouldAlert = !options.fromMonitor || shouldSendProxyAlert(net2.lastAlertSentAt, this.getAlertCooldownMs());
+      const shouldAlert = !options.fromMonitor || shouldSendProxyAlert(net3.lastAlertSentAt, this.getAlertCooldownMs());
       if (shouldAlert) {
-        net2.lastAlertSentAt = nowIso;
+        net3.lastAlertSentAt = nowIso;
         const msgLines = [
           "Moon Studio \u2014 Network Warning",
           "Xin ch\xE0o!",
           "IP Proxy m\xE0 CloudPhone c\u1EE7a b\u1EA1n \u0111ang s\u1EED d\u1EE5ng hi\u1EC7n kh\xF4ng th\u1EC3 k\u1EBFt n\u1ED1i ho\u1EB7c \u0111\xE3 ng\u1EEBng ho\u1EA1t \u0111\u1ED9ng.",
           `CloudPhone: ${vm.name}`,
           `Machine ID: ${vm.displayId}`,
-          `IP hi\u1EC7n t\u1EA1i: ${net2.currentIp}:${net2.currentPort}`,
-          `Tr\u1EA1ng th\xE1i: ${net2.status}`,
-          `Error Code: ${net2.lastErrorCode}`,
+          `IP hi\u1EC7n t\u1EA1i: ${net3.currentIp}:${net3.currentPort}`,
+          `Tr\u1EA1ng th\xE1i: ${net3.status}`,
+          `Error Code: ${net3.lastErrorCode}`,
           "B\u1EA1n c\xF3 mu\u1ED1n \u0111\u1ED5i sang m\u1ED9t IP Proxy kh\xE1c kh\xF4ng?"
         ].join("\n");
         const notif = store.pushNotification(
@@ -3302,7 +3661,7 @@ var ProxyManager = class {
   async discoverAndVerifyCandidates(vmId, options = {}) {
     const vm = store.db.vms.find((v) => v.id === vmId);
     if (!vm) throw new Error("Kh\xF4ng t\xECm th\u1EA5y m\xE1y CloudPhone.");
-    const net2 = this.ensureVmNetwork(vm);
+    const net3 = this.ensureVmNetwork(vm);
     const providerStatus = this.getProviderStatus();
     const cfg = store.db.proxyProviderConfig;
     const apiResult = await fetchFromProxyProviderApi({
@@ -3333,14 +3692,14 @@ var ProxyManager = class {
       };
     }
     const probeRunner = options.probeFn || probeProxyReal;
-    const threshold = net2.latencyThresholdMs || this.getDefaultLatencyThresholdMs();
+    const threshold = net3.latencyThresholdMs || this.getDefaultLatencyThresholdMs();
     const cache = /* @__PURE__ */ new Map();
     const results = [];
     for (const record of rawList.slice(0, 20)) {
       const compatible = isSupportedProxyProtocol(record.protocol) && isSafePublicHost(record.ip);
       if (!compatible) {
         results.push({
-          ...toPublicProxyIp(record, net2.currentProxyId),
+          ...toPublicProxyIp(record, net3.currentProxyId),
           compatible: false,
           status: "unavailable",
           errorMessage: "Giao th\u1EE9c ho\u1EB7c \u0111\u1ECBa ch\u1EC9 kh\xF4ng t\u01B0\u01A1ng th\xEDch."
@@ -3358,7 +3717,7 @@ var ProxyManager = class {
         cachedAtMs: Date.now(),
         verifiedOk: probe.ok
       });
-      results.push(toPublicProxyIp(record, net2.currentProxyId));
+      results.push(toPublicProxyIp(record, net3.currentProxyId));
     }
     this.verifiedCandidatesByVm.set(vmId, cache);
     const availableCount = results.filter((c) => c.compatible && c.status === "online").length;
@@ -3383,8 +3742,8 @@ var ProxyManager = class {
   async applyProxySwitch(vmId, candidateId, actor, reason, options = {}) {
     const vm = store.db.vms.find((v) => v.id === vmId);
     if (!vm) throw new Error("Kh\xF4ng t\xECm th\u1EA5y m\xE1y CloudPhone.");
-    const net2 = this.ensureVmNetwork(vm);
-    const oldIp = net2.currentIp ? `${net2.currentIp}${net2.currentPort ? `:${net2.currentPort}` : ""}` : null;
+    const net3 = this.ensureVmNetwork(vm);
+    const oldIp = net3.currentIp ? `${net3.currentIp}${net3.currentPort ? `:${net3.currentPort}` : ""}` : null;
     const vmCache = this.verifiedCandidatesByVm.get(vmId);
     const cached = vmCache?.get(candidateId);
     if (!cached || Date.now() - cached.cachedAtMs > CANDIDATE_TTL_MS) {
@@ -3399,7 +3758,7 @@ var ProxyManager = class {
         actorId: actor.id,
         action: "switch",
         verificationResult: "failed",
-        connectionStatus: net2.status,
+        connectionStatus: net3.status,
         errorCode: "MS-NET-408",
         latencyMs: null
       });
@@ -3423,7 +3782,7 @@ var ProxyManager = class {
         actorId: actor.id,
         action: "switch",
         verificationResult: "failed",
-        connectionStatus: net2.status,
+        connectionStatus: net3.status,
         errorCode: cached.record.lastErrorCode || "MS-NET-402",
         latencyMs: cached.record.lastLatencyMs
       });
@@ -3438,7 +3797,7 @@ var ProxyManager = class {
     const probeRunner = options.probeFn || probeProxyReal;
     const verify = await probeRunner(cached.record, {
       timeoutMs: 7e3,
-      latencyThresholdMs: net2.latencyThresholdMs || this.getDefaultLatencyThresholdMs()
+      latencyThresholdMs: net3.latencyThresholdMs || this.getDefaultLatencyThresholdMs()
     });
     if (!verify.ok || !verify.outboundVerified) {
       const code = verify.errorCode || "MS-NET-408";
@@ -3454,7 +3813,7 @@ var ProxyManager = class {
         actorId: actor.id,
         action: "switch",
         verificationResult: "failed",
-        connectionStatus: net2.status,
+        connectionStatus: net3.status,
         errorCode: code,
         latencyMs: verify.latencyMs
       });
@@ -3467,26 +3826,26 @@ var ProxyManager = class {
       };
     }
     const nextIpLabel = `${cached.record.ip}:${cached.record.port}`;
-    net2.enabled = true;
-    net2.currentProxyId = cached.record.id;
-    net2.currentIp = cached.record.ip;
-    net2.currentPort = cached.record.port;
-    net2.currentProtocol = cached.record.protocol;
-    net2.currentCountry = cached.record.country;
-    net2.currentProvider = cached.record.provider;
-    net2.expiresAt = cached.record.expiresAt;
-    net2.status = "Online";
-    net2.latencyMs = verify.latencyMs;
-    net2.lastCheckedAt = (/* @__PURE__ */ new Date()).toISOString();
-    net2.lastErrorCode = null;
-    net2.lastErrorDetail = null;
-    net2.consecutiveFailures = 0;
-    net2.userKeptCurrent = false;
-    net2.keepCurrentReason = null;
-    net2.outboundVerified = true;
-    net2.outboundIp = verify.outboundIp;
-    net2.lastAlertSentAt = null;
-    net2.internetMayBeBlocked = false;
+    net3.enabled = true;
+    net3.currentProxyId = cached.record.id;
+    net3.currentIp = cached.record.ip;
+    net3.currentPort = cached.record.port;
+    net3.currentProtocol = cached.record.protocol;
+    net3.currentCountry = cached.record.country;
+    net3.currentProvider = cached.record.provider;
+    net3.expiresAt = cached.record.expiresAt;
+    net3.status = "Online";
+    net3.latencyMs = verify.latencyMs;
+    net3.lastCheckedAt = (/* @__PURE__ */ new Date()).toISOString();
+    net3.lastErrorCode = null;
+    net3.lastErrorDetail = null;
+    net3.consecutiveFailures = 0;
+    net3.userKeptCurrent = false;
+    net3.keepCurrentReason = null;
+    net3.outboundVerified = true;
+    net3.outboundIp = verify.outboundIp;
+    net3.lastAlertSentAt = null;
+    net3.internetMayBeBlocked = false;
     if (cached.record.username || cached.record.password) {
       store.db.proxySecretsByVm[vm.id] = {
         username: cached.record.username,
@@ -3495,7 +3854,7 @@ var ProxyManager = class {
     } else {
       delete store.db.proxySecretsByVm[vm.id];
     }
-    net2.appliedConfigPath = this.writeVmProxyFile(vm);
+    net3.appliedConfigPath = this.writeVmProxyFile(vm);
     this.tryApplyAdbProxy(vm);
     const history = this.recordHistory({
       vmId: vm.id,
@@ -3539,8 +3898,8 @@ var ProxyManager = class {
     if (!isSupportedProxyProtocol(input.protocol)) {
       throw new Error("Giao th\u1EE9c proxy ch\u1EC9 h\u1ED7 tr\u1EE3 http, https ho\u1EB7c socks5.");
     }
-    const net2 = this.ensureVmNetwork(vm);
-    const threshold = input.latencyThresholdMs ? Math.max(100, Math.min(15e3, Math.round(input.latencyThresholdMs))) : net2.latencyThresholdMs || this.getDefaultLatencyThresholdMs();
+    const net3 = this.ensureVmNetwork(vm);
+    const threshold = input.latencyThresholdMs ? Math.max(100, Math.min(15e3, Math.round(input.latencyThresholdMs))) : net3.latencyThresholdMs || this.getDefaultLatencyThresholdMs();
     const record = {
       id: `manual-${crypto5.randomUUID().slice(0, 8)}`,
       ip,
@@ -3561,7 +3920,7 @@ var ProxyManager = class {
     };
     const probeRunner = options.probeFn || probeProxyReal;
     const probe = await probeRunner(record, { timeoutMs: 7e3, latencyThresholdMs: threshold });
-    const oldIp = net2.currentIp ? `${net2.currentIp}${net2.currentPort ? `:${net2.currentPort}` : ""}` : null;
+    const oldIp = net3.currentIp ? `${net3.currentIp}${net3.currentPort ? `:${net3.currentPort}` : ""}` : null;
     if (!probe.ok) {
       this.recordHistory({
         vmId: vm.id,
@@ -3586,33 +3945,33 @@ var ProxyManager = class {
         probe
       };
     }
-    net2.enabled = true;
-    net2.currentProxyId = record.id;
-    net2.currentIp = ip;
-    net2.currentPort = port;
-    net2.currentProtocol = input.protocol;
-    net2.currentCountry = record.country;
-    net2.currentProvider = record.provider;
-    net2.expiresAt = record.expiresAt;
-    net2.latencyThresholdMs = threshold;
-    net2.status = "Online";
-    net2.latencyMs = probe.latencyMs;
-    net2.lastCheckedAt = (/* @__PURE__ */ new Date()).toISOString();
-    net2.lastErrorCode = null;
-    net2.lastErrorDetail = null;
-    net2.consecutiveFailures = 0;
-    net2.userKeptCurrent = false;
-    net2.keepCurrentReason = null;
-    net2.outboundVerified = probe.outboundVerified;
-    net2.outboundIp = probe.outboundIp;
-    net2.lastAlertSentAt = null;
-    net2.internetMayBeBlocked = false;
+    net3.enabled = true;
+    net3.currentProxyId = record.id;
+    net3.currentIp = ip;
+    net3.currentPort = port;
+    net3.currentProtocol = input.protocol;
+    net3.currentCountry = record.country;
+    net3.currentProvider = record.provider;
+    net3.expiresAt = record.expiresAt;
+    net3.latencyThresholdMs = threshold;
+    net3.status = "Online";
+    net3.latencyMs = probe.latencyMs;
+    net3.lastCheckedAt = (/* @__PURE__ */ new Date()).toISOString();
+    net3.lastErrorCode = null;
+    net3.lastErrorDetail = null;
+    net3.consecutiveFailures = 0;
+    net3.userKeptCurrent = false;
+    net3.keepCurrentReason = null;
+    net3.outboundVerified = probe.outboundVerified;
+    net3.outboundIp = probe.outboundIp;
+    net3.lastAlertSentAt = null;
+    net3.internetMayBeBlocked = false;
     if (record.username || record.password) {
       store.db.proxySecretsByVm[vm.id] = { username: record.username, password: record.password };
     } else {
       delete store.db.proxySecretsByVm[vm.id];
     }
-    net2.appliedConfigPath = this.writeVmProxyFile(vm);
+    net3.appliedConfigPath = this.writeVmProxyFile(vm);
     this.tryApplyAdbProxy(vm);
     this.recordHistory({
       vmId: vm.id,
@@ -3646,26 +4005,26 @@ var ProxyManager = class {
   keepCurrentProxy(vmId, actor, note) {
     const vm = store.db.vms.find((v) => v.id === vmId);
     if (!vm) throw new Error("Kh\xF4ng t\xECm th\u1EA5y m\xE1y CloudPhone.");
-    const net2 = this.ensureVmNetwork(vm);
-    net2.userKeptCurrent = true;
-    net2.keepCurrentReason = note?.trim() || "Ng\u01B0\u1EDDi d\xF9ng ch\u1ECDn gi\u1EEF nguy\xEAn IP hi\u1EC7n t\u1EA1i.";
-    const isDead = net2.status === "Offline" || net2.status === "Error" || net2.status === "Timeout";
-    net2.internetMayBeBlocked = isDead;
-    const currentLabel = net2.currentIp ? `${net2.currentIp}${net2.currentPort ? `:${net2.currentPort}` : ""}` : null;
+    const net3 = this.ensureVmNetwork(vm);
+    net3.userKeptCurrent = true;
+    net3.keepCurrentReason = note?.trim() || "Ng\u01B0\u1EDDi d\xF9ng ch\u1ECDn gi\u1EEF nguy\xEAn IP hi\u1EC7n t\u1EA1i.";
+    const isDead = net3.status === "Offline" || net3.status === "Error" || net3.status === "Timeout";
+    net3.internetMayBeBlocked = isDead;
+    const currentLabel = net3.currentIp ? `${net3.currentIp}${net3.currentPort ? `:${net3.currentPort}` : ""}` : null;
     const history = this.recordHistory({
       vmId: vm.id,
       vmDisplayId: vm.displayId,
       vmName: vm.name,
       oldIp: currentLabel,
       newIp: currentLabel,
-      reason: net2.keepCurrentReason,
+      reason: net3.keepCurrentReason,
       actor: actor.username,
       actorId: actor.id,
       action: "keep",
       verificationResult: "kept",
-      connectionStatus: net2.status,
-      errorCode: net2.lastErrorCode,
-      latencyMs: net2.latencyMs
+      connectionStatus: net3.status,
+      errorCode: net3.lastErrorCode,
+      latencyMs: net3.latencyMs
     });
     vmManager.appendLog(
       vm.id,
@@ -3680,9 +4039,9 @@ var ProxyManager = class {
   disconnectProxy(vmId, actor) {
     const vm = store.db.vms.find((v) => v.id === vmId);
     if (!vm) throw new Error("Kh\xF4ng t\xECm th\u1EA5y m\xE1y CloudPhone.");
-    const net2 = this.ensureVmNetwork(vm);
-    const oldIp = net2.currentIp ? `${net2.currentIp}${net2.currentPort ? `:${net2.currentPort}` : ""}` : null;
-    const threshold = net2.latencyThresholdMs;
+    const net3 = this.ensureVmNetwork(vm);
+    const oldIp = net3.currentIp ? `${net3.currentIp}${net3.currentPort ? `:${net3.currentPort}` : ""}` : null;
+    const threshold = net3.latencyThresholdMs;
     vm.network = { ...defaultVmNetworkConfig(), latencyThresholdMs: threshold };
     delete store.db.proxySecretsByVm[vm.id];
     vm.network.appliedConfigPath = this.writeVmProxyFile(vm);
@@ -3710,8 +4069,8 @@ var ProxyManager = class {
   updateThreshold(vmId, latencyThresholdMs) {
     const vm = store.db.vms.find((v) => v.id === vmId);
     if (!vm) throw new Error("Kh\xF4ng t\xECm th\u1EA5y m\xE1y CloudPhone.");
-    const net2 = this.ensureVmNetwork(vm);
-    net2.latencyThresholdMs = Math.max(100, Math.min(15e3, Math.round(latencyThresholdMs)));
+    const net3 = this.ensureVmNetwork(vm);
+    net3.latencyThresholdMs = Math.max(100, Math.min(15e3, Math.round(latencyThresholdMs)));
     vmManager.emitVm(vm);
     store.saveNow();
     return vm;

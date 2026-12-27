@@ -12,14 +12,24 @@ import type {
 } from '../src/shared/types.js';
 import { generateVmDisplayId } from '../src/shared/validation.js';
 import { buildVmFailureMessage, dispatchDevicePush } from './adapters/notificationAdapter.js';
-import { buildQemuLaunchPlan } from './adapters/runtimeAdapter.js';
+import {
+  buildQemuLaunchPlan,
+  findAvailableLocalPort,
+  isHostFwdError,
+  isNetdevUserError,
+  isVncPortError,
+  isVncUnsupportedError,
+  type QemuNetdevMode,
+} from './adapters/runtimeAdapter.js';
 import { probeHostCapabilities, resolveRuntimeBinary } from './hostProbe.js';
-import { defaultVmNetworkConfig, defaultVmSensors, store } from './store.js';
+import { defaultVmNetworkConfig, defaultVmSensors, RUNTIME_DIR, store } from './store.js';
 
 type LogListener = (entry: LogEntry) => void;
 type VmListener = (vm: VmInstance) => void;
 
 const MAX_LOGS_PER_VM = 500;
+
+const MAX_AUTO_RESTARTS = 3;
 
 export class VmManager {
   private processes = new Map<string, ChildProcess>();
@@ -28,6 +38,97 @@ export class VmManager {
   private vmListeners = new Set<VmListener>();
   private watchdogTimer: NodeJS.Timeout | null = null;
   private manualStops = new Set<string>();
+  private startInFlight = new Set<string>();
+  private restartTimers = new Map<string, NodeJS.Timeout>();
+  private restartAttempts = new Map<string, number>();
+  private activeNetdevModes = new Map<string, QemuNetdevMode>();
+
+  private clearRestartTimer(vmId: string): void {
+    const timer = this.restartTimers.get(vmId);
+    if (timer) {
+      clearTimeout(timer);
+      this.restartTimers.delete(vmId);
+    }
+  }
+
+  private scheduleAutoRestart(vm: VmInstance): void {
+    if (!vm.autoRestart || this.manualStops.has(vm.id)) return;
+    if (this.restartTimers.has(vm.id) || this.startInFlight.has(vm.id)) return;
+
+    const attempts = this.restartAttempts.get(vm.id) ?? 0;
+    if (attempts >= MAX_AUTO_RESTARTS) {
+      this.appendLog(
+        vm.id,
+        'event',
+        'error',
+        `[${vm.displayId}] Đã dừng tự động khởi động lại sau ${MAX_AUTO_RESTARTS} lần thất bại liên tiếp.`,
+      );
+      return;
+    }
+
+    const nextAttempt = attempts + 1;
+    const delayMs = 4000 * Math.pow(2, attempts);
+    this.restartAttempts.set(vm.id, nextAttempt);
+    this.appendLog(
+      vm.id,
+      'event',
+      'warn',
+      `[${vm.displayId}] Tự động phục hồi lần ${nextAttempt}/${MAX_AUTO_RESTARTS} sau ${Math.round(delayMs / 1000)}s...`,
+    );
+
+    const timer = setTimeout(() => {
+      this.restartTimers.delete(vm.id);
+      if (!this.manualStops.has(vm.id)) {
+        void this.startVm(vm.id, true);
+      }
+    }, delayMs);
+    this.restartTimers.set(vm.id, timer);
+  }
+
+  private async terminateExistingProcess(vmId: string): Promise<void> {
+    const logcat = this.logcatProcesses.get(vmId);
+    if (logcat) {
+      logcat.removeAllListeners('exit');
+      try {
+        logcat.kill('SIGTERM');
+      } catch {
+        // Already exited
+      }
+      this.logcatProcesses.delete(vmId);
+    }
+
+    const existing = this.processes.get(vmId);
+    if (!existing) return;
+    this.processes.delete(vmId);
+    existing.removeAllListeners('exit');
+
+    if (existing.exitCode !== null || existing.killed) return;
+
+    await new Promise<void>((resolve) => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(killTimer);
+        clearTimeout(forceTimer);
+        resolve();
+      };
+      const killTimer = setTimeout(() => {
+        try {
+          existing.kill('SIGKILL');
+        } catch {
+          // Already exited
+        }
+      }, 450);
+      const forceTimer = setTimeout(done, 800);
+      existing.once('exit', done);
+      try {
+        existing.kill('SIGTERM');
+      } catch {
+        done();
+      }
+    });
+  }
 
   public startWatchdog(): void {
     if (this.watchdogTimer) return;
@@ -35,8 +136,12 @@ export class VmManager {
       for (const vm of store.db.vms) {
         if (vm.status === 'running' && vm.startedAt) {
           vm.uptimeSeconds = Math.max(0, Math.floor((Date.now() - Date.parse(vm.startedAt)) / 1000));
+          if (vm.uptimeSeconds >= 15 && (this.restartAttempts.get(vm.id) ?? 0) > 0) {
+            this.restartAttempts.set(vm.id, 0);
+          }
           const proc = this.processes.get(vm.id);
-          if (vm.pid && (!proc || proc.killed)) {
+          if (vm.pid && (!proc || proc.killed || proc.exitCode !== null)) {
+            this.activeNetdevModes.delete(vm.id);
             vm.status = 'error';
             vm.pid = null;
             vm.cpuUsagePercent = null;
@@ -45,10 +150,7 @@ export class VmManager {
             vm.lastError = 'Không thể duy trì tiến trình CloudPhone. Hệ thống đang tự kiểm tra.';
             this.appendLog(vm.id, 'qemu', 'error', `[${vm.displayId}] QEMU process exited unexpectedly.`);
             this.emitVm(vm);
-            if (vm.autoRestart && !this.manualStops.has(vm.id)) {
-              this.appendLog(vm.id, 'event', 'warn', `[${vm.displayId}] Tự động phục hồi (auto-restart)...`);
-              void this.startVm(vm.id, true);
-            }
+            this.scheduleAutoRestart(vm);
           }
         }
       }
@@ -60,14 +162,29 @@ export class VmManager {
       clearInterval(this.watchdogTimer);
       this.watchdogTimer = null;
     }
+    for (const [, timer] of this.restartTimers) {
+      clearTimeout(timer);
+    }
+    this.restartTimers.clear();
     for (const [, proc] of this.logcatProcesses) {
-      proc.kill('SIGTERM');
+      proc.removeAllListeners('exit');
+      try {
+        proc.kill('SIGTERM');
+      } catch {
+        // Ignore
+      }
     }
     this.logcatProcesses.clear();
     for (const [, proc] of this.processes) {
-      proc.kill('SIGTERM');
+      proc.removeAllListeners('exit');
+      try {
+        proc.kill('SIGTERM');
+      } catch {
+        // Ignore
+      }
     }
     this.processes.clear();
+    this.activeNetdevModes.clear();
   }
 
   public onLog(listener: LogListener): () => void {
@@ -258,11 +375,22 @@ export class VmManager {
     const vm = store.db.vms.find((v) => v.id === vmId);
     if (!vm) throw new Error('Không tìm thấy máy ảo.');
 
+    if (this.startInFlight.has(vmId)) {
+      return vm;
+    }
+
+    this.startInFlight.add(vmId);
+    this.clearRestartTimer(vmId);
     this.manualStops.delete(vmId);
-    vm.status = 'starting';
-    vm.lastError = null;
-    vm.lastErrorCode = null;
-    this.emitVm(vm);
+    if (!isAutoRecover) {
+      this.restartAttempts.set(vmId, 0);
+    }
+
+    try {
+      vm.status = 'starting';
+      vm.lastError = null;
+      vm.lastErrorCode = null;
+      this.emitVm(vm);
 
     this.appendLog(
       vm.id,
@@ -367,44 +495,219 @@ export class VmManager {
       }
     }
 
-    try {
-      const resolvedBin = resolveRuntimeBinary(plan.binary!);
-      const child = spawn(resolvedBin, plan.args, {
-        shell: false,
-        stdio: ['ignore', 'pipe', 'pipe'],
-      });
-      this.processes.set(vm.id, child);
-      let spawnFailed: Error | null = null;
-      let earlyStderr = '';
-      child.once('error', (err) => {
-        spawnFailed = err;
-      });
-      child.stdout?.on('data', (chunk: Buffer) => {
-        for (const line of chunk.toString('utf8').split(/\r?\n/)) {
-          if (line.trim()) this.appendLog(vm.id, 'qemu', 'info', line.trim());
-        }
-      });
-      child.stderr?.on('data', (chunk: Buffer) => {
-        const text = chunk.toString('utf8');
-        if (earlyStderr.length < 1024) earlyStderr += text;
-        for (const line of text.split(/\r?\n/)) {
-          if (line.trim()) this.appendLog(vm.id, 'qemu', 'warn', line.trim());
-        }
-      });
+      await this.terminateExistingProcess(vm.id);
+      if (this.manualStops.has(vm.id)) {
+        vm.status = 'stopped';
+        this.emitVm(vm);
+        return vm;
+      }
 
-      // Verify QEMU actually stays alive before transitioning VM to 'running' (never fake Running)
-      await new Promise((resolve) => setTimeout(resolve, 700));
-      if (spawnFailed || child.exitCode !== null || child.killed) {
+      const reservedAdb = new Set<number>();
+      const reservedVnc = new Set<number>();
+      for (const other of store.db.vms) {
+        if (other.id !== vm.id && (other.status === 'running' || other.status === 'starting')) {
+          if (other.adbPort) reservedAdb.add(other.adbPort);
+          if (other.vncPort) reservedVnc.add(other.vncPort);
+        }
+      }
+
+      const preferredAdb = vm.adbPort || 5555;
+      const preferredVnc = vm.vncPort || 5900;
+      let activeAdbPort = await findAvailableLocalPort(preferredAdb, '127.0.0.1', reservedAdb, 200);
+      let activeVncPort = await findAvailableLocalPort(preferredVnc, '127.0.0.1', reservedVnc, 100);
+      if (activeAdbPort !== preferredAdb) {
+        this.appendLog(
+          vm.id,
+          'qemu',
+          'warn',
+          `[${vm.displayId}] Cổng ADB hostfwd ${preferredAdb} đang bận — tự động chuyển sang cổng trống ${activeAdbPort}.`,
+        );
+      }
+      if (activeVncPort !== preferredVnc) {
+        this.appendLog(
+          vm.id,
+          'qemu',
+          'warn',
+          `[${vm.displayId}] Cổng VNC ${preferredVnc} đang bận — tự động chuyển sang cổng trống ${activeVncPort}.`,
+        );
+      }
+
+      const candidateBiosDir = path.join(RUNTIME_DIR, 'share', 'qemu');
+      const biosDir = fs.existsSync(candidateBiosDir) ? candidateBiosDir : null;
+
+      let activeNetdevMode: QemuNetdevMode = 'user-hostfwd';
+      let enableVnc = true;
+      let triedAltHostFwd = false;
+      let triedAltVnc = false;
+      let lastDetail = '';
+      let activeChild: ChildProcess | null = null;
+      let activePlan = plan;
+
+      for (let attempt = 1; attempt <= 6; attempt++) {
+        if (this.manualStops.has(vm.id)) break;
+
+        activePlan = buildQemuLaunchPlan(vm, vmRoot, caps, {
+          adbPort: activeAdbPort,
+          vncPort: activeVncPort,
+          netdevMode: activeNetdevMode,
+          biosDir,
+          enableVnc,
+        });
+        const resolvedBin = resolveRuntimeBinary(activePlan.binary!);
+        const child = spawn(resolvedBin, activePlan.args, {
+          shell: false,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        });
+        this.processes.set(vm.id, child);
+
+        let spawnFailed: Error | null = null;
+        let earlyStderr = '';
+        let earlyExited = false;
+
+        await new Promise<void>((resolve) => {
+          let settled = false;
+          const finish = () => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(aliveTimer);
+            resolve();
+          };
+          const aliveTimer = setTimeout(finish, 700);
+
+          child.once('error', (err) => {
+            spawnFailed = err;
+            earlyExited = true;
+            finish();
+          });
+          child.once('exit', () => {
+            earlyExited = true;
+            finish();
+          });
+          child.stdout?.on('data', (chunk: Buffer) => {
+            for (const line of chunk.toString('utf8').split(/\r?\n/)) {
+              if (line.trim()) this.appendLog(vm.id, 'qemu', 'info', line.trim());
+            }
+          });
+          child.stderr?.on('data', (chunk: Buffer) => {
+            const text = chunk.toString('utf8');
+            if (earlyStderr.length < 2048) earlyStderr += text;
+            for (const line of text.split(/\r?\n/)) {
+              if (line.trim()) this.appendLog(vm.id, 'qemu', 'warn', line.trim());
+            }
+          });
+        });
+
+        // Verify QEMU actually stays alive before transitioning VM to 'running' (never fake Running)
+        if (!earlyExited && !spawnFailed && child.exitCode === null && !child.killed) {
+          activeChild = child;
+          break;
+        }
+
         this.processes.delete(vm.id);
-        const detail =
+        child.removeAllListeners('exit');
+        lastDetail =
           (spawnFailed as Error | null)?.message ||
           earlyStderr.trim() ||
           `QEMU thoát sớm với mã ${child.exitCode ?? 'unknown'}.`;
+
+        if (activeNetdevMode === 'user-hostfwd' && isHostFwdError(lastDetail)) {
+          if (!triedAltHostFwd) {
+            triedAltHostFwd = true;
+            reservedAdb.add(activeAdbPort);
+            activeAdbPort = await findAvailableLocalPort(
+              activeAdbPort + 2,
+              '127.0.0.1',
+              reservedAdb,
+              200,
+            );
+            this.appendLog(
+              vm.id,
+              'qemu',
+              'warn',
+              `[${vm.displayId}] Không thể mở hostfwd ADB — thử lại với cổng trống ${activeAdbPort}...`,
+            );
+            continue;
+          }
+          activeNetdevMode = 'user';
+          this.appendLog(
+            vm.id,
+            'qemu',
+            'warn',
+            `[${vm.displayId}] Host chặn hostfwd — chuyển sang -netdev user,id=net0 (giữ mạng ngoài, tạm tắt cổng ADB forward).`,
+          );
+          continue;
+        }
+
+        if (activeNetdevMode === 'user' && isNetdevUserError(lastDetail)) {
+          activeNetdevMode = 'none';
+          this.appendLog(
+            vm.id,
+            'qemu',
+            'warn',
+            `[${vm.displayId}] -netdev user không khả dụng trên môi trường này — thử khởi động với -nic none.`,
+          );
+          continue;
+        }
+
+        if (enableVnc && isVncUnsupportedError(lastDetail)) {
+          enableVnc = false;
+          this.appendLog(
+            vm.id,
+            'qemu',
+            'warn',
+            `[${vm.displayId}] Bản QEMU này không hỗ trợ -vnc — tự động chuyển sang chế độ headless (-display none).`,
+          );
+          continue;
+        }
+
+        if (enableVnc && isVncPortError(lastDetail) && !triedAltVnc) {
+          triedAltVnc = true;
+          reservedVnc.add(activeVncPort);
+          activeVncPort = await findAvailableLocalPort(
+            activeVncPort + 1,
+            '127.0.0.1',
+            reservedVnc,
+            100,
+          );
+          this.appendLog(
+            vm.id,
+            'qemu',
+            'warn',
+            `[${vm.displayId}] Cổng VNC bị lỗi — thử lại với cổng VNC ${activeVncPort}...`,
+          );
+          continue;
+        }
+
+        break;
+      }
+
+      if (this.manualStops.has(vm.id)) {
+        if (activeChild) {
+          activeChild.removeAllListeners('exit');
+          try {
+            activeChild.kill('SIGTERM');
+          } catch {
+            // Ignore
+          }
+          this.processes.delete(vm.id);
+        }
+        this.activeNetdevModes.delete(vm.id);
+        vm.status = 'stopped';
+        vm.pid = null;
+        vm.startedAt = null;
+        this.emitVm(vm);
+        return vm;
+      }
+
+      if (!activeChild) {
+        this.activeNetdevModes.delete(vm.id);
+        const detail = lastDetail || 'QEMU thoát sớm không rõ nguyên nhân.';
         vm.status = 'error';
         vm.pid = null;
         vm.startedAt = null;
         vm.lastErrorCode = 'MS-VM-002';
-        vm.lastError = 'Không thể khởi động tiến trình QEMU. Vui lòng kiểm tra cấu hình máy chủ hoặc liên hệ hỗ trợ.';
+        vm.lastError =
+          'Không thể khởi động tiến trình QEMU. Vui lòng kiểm tra cấu hình máy chủ hoặc liên hệ hỗ trợ.';
         vm.runtimeNotice = vm.lastError;
         store.recordError(new Error(detail), {
           task: 'vm_start_spawn_verify',
@@ -418,17 +721,31 @@ export class VmManager {
         return vm;
       }
 
-      vm.pid = child.pid || null;
+      this.activeNetdevModes.set(vm.id, activeNetdevMode);
+      vm.adbPort = activeAdbPort;
+      vm.vncPort = activeVncPort;
+      vm.pid = activeChild.pid || null;
       vm.status = 'running';
       vm.startedAt = new Date().toISOString();
       vm.uptimeSeconds = 0;
-      vm.runtimeNotice =
-        plan.mode === 'qemu-tcg'
-          ? 'Đang chạy bằng QEMU TCG (NO KVM) — hiệu năng có thể thấp hơn tăng tốc phần cứng.'
-          : null;
+      const notices: string[] = [];
+      if (activePlan.mode === 'qemu-tcg') {
+        notices.push('Đang chạy bằng QEMU TCG (NO KVM) — hiệu năng có thể thấp hơn tăng tốc phần cứng.');
+      }
+      if (activeNetdevMode === 'user') {
+        notices.push('Đang dùng -netdev user không có hostfwd (cổng ADB forward tạm tắt trên host này).');
+      } else if (activeNetdevMode === 'none') {
+        notices.push('Đang chạy với -nic none (không gắn mạng ảo QEMU do hạn chế host).');
+      }
+      vm.runtimeNotice = notices.length > 0 ? notices.join(' ') : null;
       vm.lastErrorCode = null;
-      child.on('exit', (code, signal) => {
-        this.processes.delete(vm.id);
+      vm.lastError = null;
+
+      activeChild.on('exit', (code, signal) => {
+        if (this.processes.get(vm.id) === activeChild) {
+          this.processes.delete(vm.id);
+        }
+        this.activeNetdevModes.delete(vm.id);
         this.appendLog(
           vm.id,
           'qemu',
@@ -448,11 +765,7 @@ export class VmManager {
           current.status = 'error';
           current.lastErrorCode = 'MS-VM-002';
           current.lastError = 'Không thể duy trì CloudPhone. Vui lòng thử lại hoặc liên hệ hỗ trợ.';
-          if (current.autoRestart) {
-            setTimeout(() => {
-              if (!this.manualStops.has(vm.id)) void this.startVm(vm.id, true);
-            }, 4000);
-          }
+          this.scheduleAutoRestart(current);
         }
         this.emitVm(current);
       });
@@ -461,9 +774,9 @@ export class VmManager {
         vm.id,
         'event',
         'info',
-        `[${vm.displayId}] Đã khởi động (${plan.mode}, PID=${vm.pid}).`,
+        `[${vm.displayId}] Đã khởi động (${activePlan.mode}, netdev=${activeNetdevMode}, PID=${vm.pid}).`,
       );
-      if (caps.adbAvailable && vm.adbPort) {
+      if (caps.adbAvailable && activeNetdevMode === 'user-hostfwd' && vm.adbPort) {
         this.attachAdbLogcat(vm.id, vm.adbPort);
       }
 
@@ -471,13 +784,14 @@ export class VmManager {
         vm.ownerId,
         'vm',
         'Máy ảo đã khởi động',
-        `"${vm.name}" (${vm.displayId}) đang chạy bằng ${plan.mode}.`,
+        `"${vm.name}" (${vm.displayId}) đang chạy bằng ${activePlan.mode}.`,
         'vm',
         { vmDisplayId: vm.displayId },
       );
       this.emitVm(vm);
       return vm;
     } catch (err) {
+      this.activeNetdevModes.delete(vm.id);
       store.recordError(err, {
         task: 'qemu_spawn',
         vmId: vm.id,
@@ -501,6 +815,8 @@ export class VmManager {
       dispatchDevicePush(ntf, store.db.pushDevices);
       this.emitVm(vm);
       return vm;
+    } finally {
+      this.startInFlight.delete(vmId);
     }
   }
 
@@ -541,18 +857,31 @@ export class VmManager {
     if (!vm) throw new Error('Không tìm thấy máy ảo.');
 
     this.manualStops.add(vmId);
+    this.clearRestartTimer(vmId);
+    this.restartAttempts.set(vmId, 0);
+    this.activeNetdevModes.delete(vmId);
     vm.status = 'stopping';
     this.emitVm(vm);
 
     const logcat = this.logcatProcesses.get(vmId);
     if (logcat) {
-      logcat.kill('SIGTERM');
+      logcat.removeAllListeners('exit');
+      try {
+        logcat.kill('SIGTERM');
+      } catch {
+        // Ignore
+      }
       this.logcatProcesses.delete(vmId);
     }
 
     const proc = this.processes.get(vmId);
     if (proc) {
-      proc.kill('SIGTERM');
+      proc.removeAllListeners('exit');
+      try {
+        proc.kill('SIGTERM');
+      } catch {
+        // Ignore
+      }
       this.processes.delete(vmId);
     }
 
@@ -820,7 +1149,13 @@ export class VmManager {
     if (!vm) return { forwarded: false, reason: 'Không tìm thấy máy ảo.' };
     const caps = probeHostCapabilities();
 
-    if (vm.status !== 'running' || !caps.adbAvailable || !vm.adbPort) {
+    const netdevMode = this.activeNetdevModes.get(vm.id);
+    if (
+      vm.status !== 'running' ||
+      !caps.adbAvailable ||
+      !vm.adbPort ||
+      (netdevMode && netdevMode !== 'user-hostfwd')
+    ) {
       if (payload.type !== 'pointer_move') {
         this.appendLog(
           vm.id,

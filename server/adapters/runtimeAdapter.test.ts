@@ -1,6 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildQemuLaunchPlan } from './runtimeAdapter';
+import fs from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import {
+  buildQemuLaunchPlan,
+  findAvailableLocalPort,
+  isHostFwdError,
+  isNetdevUserError,
+  isVncPortError,
+  isVncUnsupportedError,
+} from './runtimeAdapter';
 import type { SystemCapabilities, VmInstance } from '../../src/shared/types';
 
 function makeVm(overrides: Partial<VmInstance> = {}): VmInstance {
@@ -186,5 +197,86 @@ test('buildQemuLaunchPlan reports MS-VM-001 honestly when Android 15 image is mi
     assert.equal(plan.reason.includes('image'), true);
   } finally {
     if (prevWorker !== undefined) process.env.VM_WORKER_URL = prevWorker;
+  }
+});
+
+test('buildQemuLaunchPlan supports netdev user (no hostfwd), none, custom ports, and biosDir -L', () => {
+  const prevWorker = process.env.VM_WORKER_URL;
+  delete process.env.VM_WORKER_URL;
+  const tmpBios = fs.mkdtempSync(path.join(os.tmpdir(), 'moon-bios-'));
+  try {
+    const userNoFwd = buildQemuLaunchPlan(makeVm(), '/tmp/vm-test', makeCaps(), {
+      netdevMode: 'user',
+      adbPort: 15556,
+      vncPort: 5912,
+      biosDir: tmpBios,
+    });
+    assert.equal(userNoFwd.netdevMode, 'user');
+    assert.equal(userNoFwd.args.includes('-L'), true);
+    assert.equal(userNoFwd.args.includes(tmpBios), true);
+    assert.equal(userNoFwd.args.includes('127.0.0.1:12'), true);
+    assert.equal(userNoFwd.args.includes('user,id=net0'), true);
+    assert.equal(userNoFwd.args.some((a) => a.includes('hostfwd')), false);
+
+    const nonePlan = buildQemuLaunchPlan(makeVm(), '/tmp/vm-test', makeCaps(), {
+      netdevMode: 'none',
+      enableVnc: false,
+    });
+    assert.equal(nonePlan.netdevMode, 'none');
+    assert.equal(nonePlan.args.includes('-nic'), true);
+    assert.equal(nonePlan.args.includes('none'), true);
+    assert.equal(nonePlan.args.includes('-netdev'), false);
+    assert.equal(nonePlan.args.includes('-vnc'), false);
+
+    const fwdPlan = buildQemuLaunchPlan(makeVm(), '/tmp/vm-test', makeCaps(), {
+      netdevMode: 'user-hostfwd',
+      adbPort: 15558,
+    });
+    assert.equal(
+      fwdPlan.args.includes('user,id=net0,hostfwd=tcp:127.0.0.1:15558-:5555'),
+      true,
+    );
+  } finally {
+    fs.rmSync(tmpBios, { recursive: true, force: true });
+    if (prevWorker !== undefined) process.env.VM_WORKER_URL = prevWorker;
+  }
+});
+
+test('error classifiers accurately match hostfwd, netdev user, and VNC bind failures', () => {
+  assert.equal(
+    isHostFwdError(
+      "qemu-system-x86_64: -netdev user,id=net0,hostfwd=tcp:127.0.0.1:5556-:5555: Could not set up host forwarding rule 'tcp:127.0.0.1:5556-:5555'",
+    ),
+    true,
+  );
+  assert.equal(isHostFwdError('Address already in use'), true);
+  assert.equal(isHostFwdError('Could not load BIOS image'), false);
+
+  assert.equal(isNetdevUserError('network backend \'user\' is not compiled into this binary'), true);
+  assert.equal(isNetdevUserError('slirp failed to initialize'), true);
+  assert.equal(isNetdevUserError('Could not set up host forwarding rule'), false);
+
+  assert.equal(isVncPortError('qemu-system-x86_64: Failed to start VNC server: Failed to find an available port'), true);
+  assert.equal(isVncPortError('Could not set up host forwarding rule'), false);
+
+  assert.equal(isVncUnsupportedError('qemu-system-x86_64: -vnc: invalid option'), true);
+  assert.equal(isVncUnsupportedError('Could not set up host forwarding rule'), false);
+});
+
+test('findAvailableLocalPort skips an actively occupied 127.0.0.1 TCP port', async () => {
+  const blocker = net.createServer();
+  await new Promise<void>((resolve) => blocker.listen(0, '127.0.0.1', resolve));
+  const addr = blocker.address();
+  assert.ok(addr && typeof addr === 'object');
+  const occupiedPort = addr.port;
+  try {
+    const picked = await findAvailableLocalPort(occupiedPort, '127.0.0.1', undefined, 25);
+    assert.notEqual(picked, occupiedPort);
+    assert.ok(picked > occupiedPort && picked <= occupiedPort + 25);
+
+    const reservedPicked = await findAvailableLocalPort(picked, '127.0.0.1', new Set([picked]), 25);
+    assert.notEqual(reservedPicked, picked);
+  } finally {
+    await new Promise<void>((resolve) => blocker.close(() => resolve()));
   }
 });
