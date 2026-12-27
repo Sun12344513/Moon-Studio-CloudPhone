@@ -51,7 +51,14 @@ import {
   verifyCsrfForCookies,
   verifyPassword,
 } from './server/auth.js';
-import { probeHostCapabilities } from './server/hostProbe.js';
+import {
+  buildMjpegFrameChunk,
+  clampStreamFps,
+  MJPEG_BOUNDARY,
+  normalizeStreamQuality,
+  screenStreamService,
+} from './server/adapters/screenStreamAdapter.js';
+import { probeHostCapabilities, resolveRuntimeBinary } from './server/hostProbe.js';
 import { proxyManager } from './server/proxyManager.js';
 import { qemuInstaller } from './server/qemuInstaller.js';
 import { DATA_DIR, store } from './server/store.js';
@@ -1000,6 +1007,140 @@ async function bootstrapServer() {
       return;
     }
     res.json({ vm });
+  });
+
+  // ---- Screen Stream (JPG Snapshot & MJPEG Stream, 24..120 FPS clamped) ----
+  app.get('/api/vms/:id/stream/status', requireAuth, (req: AuthedRequest, res) => {
+    const { vm, error, code } = findOwnedVm(req, req.params.id);
+    if (!vm) {
+      res.status(code).json({ error });
+      return;
+    }
+    const caps = probeHostCapabilities();
+    const status = screenStreamService.getStatus(vm, {
+      adbForwardActive: vmManager.getAdbForwardActive(vm.id),
+      adbAvailable: caps.adbAvailable,
+      qmpSocketPath: vmManager.getQmpSocketPath(vm.id),
+    });
+    res.json(status);
+  });
+
+  app.get('/api/vms/:id/stream/frame.jpg', requireAuth, async (req: AuthedRequest, res) => {
+    const { vm, error, code } = findOwnedVm(req, req.params.id);
+    if (!vm) {
+      res.status(code).json({ error });
+      return;
+    }
+    const caps = probeHostCapabilities();
+    const quality = normalizeStreamQuality(req.query.quality);
+    const fps = clampStreamFps(req.query.fps);
+    const vmRoot = store.getVmRootDir(vm.id);
+    const adbBin = resolveRuntimeBinary(process.env.ADB_BIN || 'adb');
+    const frame = await screenStreamService.captureFrame(vm, vmRoot, {
+      adbForwardActive: vmManager.getAdbForwardActive(vm.id),
+      adbAvailable: caps.adbAvailable,
+      adbBin,
+      qmpSocketPath: vmManager.getQmpSocketPath(vm.id),
+      quality,
+      fps,
+      requireJpeg: false,
+    });
+    if (!frame.ok || !frame.buffer || !frame.contentType) {
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(503).json({
+        ok: false,
+        source: frame.source,
+        reason: frame.reason || 'Chưa có khung hình từ CloudPhone.',
+      });
+      return;
+    }
+    res.setHeader('Content-Type', frame.contentType);
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.setHeader('X-Moon-Frame-Source', frame.source);
+    res.setHeader('X-Moon-Frame-Latency-Ms', String(frame.latencyMs));
+    res.send(frame.buffer);
+  });
+
+  app.get('/api/vms/:id/stream/mjpeg', requireAuth, async (req: AuthedRequest, res) => {
+    const { vm, error, code } = findOwnedVm(req, req.params.id);
+    if (!vm) {
+      res.status(code).json({ error });
+      return;
+    }
+    const caps = probeHostCapabilities();
+    const quality = normalizeStreamQuality(req.query.quality);
+    const fps = clampStreamFps(req.query.fps);
+    const intervalMs = Math.max(8, Math.round(1000 / fps));
+    const vmRoot = store.getVmRootDir(vm.id);
+    const adbBin = resolveRuntimeBinary(process.env.ADB_BIN || 'adb');
+
+    let closed = false;
+    req.on('close', () => {
+      closed = true;
+    });
+
+    const captureOnce = () =>
+      screenStreamService.captureFrame(vm, vmRoot, {
+        adbForwardActive: vmManager.getAdbForwardActive(vm.id),
+        adbAvailable: caps.adbAvailable,
+        adbBin,
+        qmpSocketPath: vmManager.getQmpSocketPath(vm.id),
+        quality,
+        fps,
+        requireJpeg: true,
+      });
+
+    // Probe briefly for the first genuine JPEG frame so we fail fast instead of hanging forever
+    let firstFrame = await captureOnce();
+    const deadline = Date.now() + 2500;
+    while (!closed && !firstFrame.ok && vm.status === 'running' && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 250));
+      firstFrame = await captureOnce();
+    }
+
+    if (closed) return;
+    if (!firstFrame.ok || !firstFrame.buffer) {
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(503).json({
+        ok: false,
+        source: firstFrame.source,
+        reason: firstFrame.reason || 'Chưa có luồng MJPEG thật từ CloudPhone.',
+      });
+      return;
+    }
+
+    res.setHeader('Content-Type', `multipart/x-mixed-replace; boundary=${MJPEG_BOUNDARY}`);
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, pre-check=0, post-check=0');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Connection', 'close');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.setHeader('X-Moon-Stream-Fps', String(fps));
+    res.flushHeaders?.();
+
+    res.write(buildMjpegFrameChunk(firstFrame.buffer));
+
+    let consecutiveErrors = 0;
+    while (!closed) {
+      const tickStart = Date.now();
+      const latestVm = store.db.vms.find((v) => v.id === vm.id);
+      if (!latestVm || latestVm.status !== 'running') break;
+      const frame = await captureOnce();
+      if (closed) break;
+      if (frame.ok && frame.buffer && frame.contentType === 'image/jpeg') {
+        consecutiveErrors = 0;
+        res.write(buildMjpegFrameChunk(frame.buffer));
+      } else {
+        consecutiveErrors += 1;
+        if (consecutiveErrors >= 10) break;
+      }
+      const elapsed = Date.now() - tickStart;
+      const waitMs = Math.max(4, intervalMs - elapsed);
+      await new Promise((r) => setTimeout(r, waitMs));
+    }
+
+    if (!res.writableEnded) {
+      res.end();
+    }
   });
 
   app.post('/api/vms/:id/start', requireAuth, async (req: AuthedRequest, res) => {

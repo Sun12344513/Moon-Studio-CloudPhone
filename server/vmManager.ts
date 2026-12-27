@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
 import type {
@@ -17,10 +18,12 @@ import {
   findAvailableLocalPort,
   isHostFwdError,
   isNetdevUserError,
+  isQmpError,
   isVncPortError,
   isVncUnsupportedError,
   type QemuNetdevMode,
 } from './adapters/runtimeAdapter.js';
+import { screenStreamService } from './adapters/screenStreamAdapter.js';
 import { probeHostCapabilities, resolveRuntimeBinary } from './hostProbe.js';
 import { defaultVmNetworkConfig, defaultVmSensors, RUNTIME_DIR, store } from './store.js';
 
@@ -42,6 +45,35 @@ export class VmManager {
   private restartTimers = new Map<string, NodeJS.Timeout>();
   private restartAttempts = new Map<string, number>();
   private activeNetdevModes = new Map<string, QemuNetdevMode>();
+  private activeQmpSockets = new Map<string, string>();
+
+  public getAdbForwardActive(vmId: string): boolean {
+    const mode = this.activeNetdevModes.get(vmId);
+    return mode === 'user-hostfwd';
+  }
+
+  public getQmpSocketPath(vmId: string): string | null {
+    return this.activeQmpSockets.get(vmId) ?? null;
+  }
+
+  private resolveSafeQmpSocketPath(vmRoot: string, vmId: string): string {
+    const candidate = path.join(vmRoot, 'qmp.sock');
+    if (Buffer.byteLength(candidate, 'utf8') < 96) {
+      return candidate;
+    }
+    return path.join(os.tmpdir(), `ms-qmp-${vmId}.sock`);
+  }
+
+  private cleanupQmpSocket(vmId: string, explicitPath?: string | null): void {
+    const sockPath = explicitPath ?? this.activeQmpSockets.get(vmId);
+    this.activeQmpSockets.delete(vmId);
+    if (!sockPath) return;
+    try {
+      if (fs.existsSync(sockPath)) fs.unlinkSync(sockPath);
+    } catch {
+      // Ignore cleanup errors
+    }
+  }
 
   private clearRestartTimer(vmId: string): void {
     const timer = this.restartTimers.get(vmId);
@@ -534,17 +566,23 @@ export class VmManager {
 
       const candidateBiosDir = path.join(RUNTIME_DIR, 'share', 'qemu');
       const biosDir = fs.existsSync(candidateBiosDir) ? candidateBiosDir : null;
+      const qmpSocketPath = this.resolveSafeQmpSocketPath(vmRoot, vm.id);
 
       let activeNetdevMode: QemuNetdevMode = 'user-hostfwd';
       let enableVnc = true;
+      let enableQmp = true;
       let triedAltHostFwd = false;
       let triedAltVnc = false;
       let lastDetail = '';
       let activeChild: ChildProcess | null = null;
       let activePlan = plan;
 
-      for (let attempt = 1; attempt <= 6; attempt++) {
+      for (let attempt = 1; attempt <= 7; attempt++) {
         if (this.manualStops.has(vm.id)) break;
+
+        if (enableQmp) {
+          this.cleanupQmpSocket(vm.id, qmpSocketPath);
+        }
 
         activePlan = buildQemuLaunchPlan(vm, vmRoot, caps, {
           adbPort: activeAdbPort,
@@ -552,6 +590,7 @@ export class VmManager {
           netdevMode: activeNetdevMode,
           biosDir,
           enableVnc,
+          qmpSocketPath: enableQmp ? qmpSocketPath : null,
         });
         const resolvedBin = resolveRuntimeBinary(activePlan.binary!);
         const child = spawn(resolvedBin, activePlan.args, {
@@ -660,6 +699,18 @@ export class VmManager {
           continue;
         }
 
+        if (enableQmp && isQmpError(lastDetail)) {
+          enableQmp = false;
+          this.cleanupQmpSocket(vm.id, qmpSocketPath);
+          this.appendLog(
+            vm.id,
+            'qemu',
+            'warn',
+            `[${vm.displayId}] Không tạo được socket QMP — tiếp tục khởi động QEMU không kèm QMP.`,
+          );
+          continue;
+        }
+
         if (enableVnc && isVncPortError(lastDetail) && !triedAltVnc) {
           triedAltVnc = true;
           reservedVnc.add(activeVncPort);
@@ -722,6 +773,11 @@ export class VmManager {
       }
 
       this.activeNetdevModes.set(vm.id, activeNetdevMode);
+      if (enableQmp) {
+        this.activeQmpSockets.set(vm.id, qmpSocketPath);
+      } else {
+        this.cleanupQmpSocket(vm.id, qmpSocketPath);
+      }
       vm.adbPort = activeAdbPort;
       vm.vncPort = activeVncPort;
       vm.pid = activeChild.pid || null;
@@ -746,6 +802,8 @@ export class VmManager {
           this.processes.delete(vm.id);
         }
         this.activeNetdevModes.delete(vm.id);
+        this.cleanupQmpSocket(vm.id, qmpSocketPath);
+        screenStreamService.clearVm(vm.id);
         this.appendLog(
           vm.id,
           'qemu',
@@ -860,6 +918,8 @@ export class VmManager {
     this.clearRestartTimer(vmId);
     this.restartAttempts.set(vmId, 0);
     this.activeNetdevModes.delete(vmId);
+    this.cleanupQmpSocket(vmId);
+    screenStreamService.clearVm(vmId);
     vm.status = 'stopping';
     this.emitVm(vm);
 

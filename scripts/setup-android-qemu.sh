@@ -90,17 +90,17 @@ else
   echo "QEMU not found — trying system package manager first..."
   INSTALLED=0
   if command -v apt-get >/dev/null 2>&1; then
-    if run_priv apt-get update && run_priv apt-get install -y --no-install-recommends qemu-system-x86 qemu-system-arm qemu-utils adb xz-utils unzip; then
+    if run_priv apt-get update && run_priv apt-get install -y --no-install-recommends ca-certificates curl ffmpeg qemu-system-x86 qemu-system-arm qemu-utils adb xz-utils unzip; then
       INSTALLED=1
     fi
   elif command -v dnf >/dev/null 2>&1; then
-    if run_priv dnf install -y qemu-system-x86 android-tools xz unzip; then INSTALLED=1; fi
+    if run_priv dnf install -y ca-certificates curl qemu-system-x86 android-tools xz unzip; then INSTALLED=1; fi
   elif command -v yum >/dev/null 2>&1; then
-    if run_priv yum install -y qemu-system-x86 android-tools xz unzip; then INSTALLED=1; fi
+    if run_priv yum install -y ca-certificates curl qemu-system-x86 android-tools xz unzip; then INSTALLED=1; fi
   elif command -v apk >/dev/null 2>&1; then
-    if run_priv apk add --no-cache qemu-system-x86_64 qemu-img android-tools xz unzip; then INSTALLED=1; fi
+    if run_priv apk add --no-cache ca-certificates curl ffmpeg qemu-system-x86_64 qemu-img android-tools xz unzip; then INSTALLED=1; fi
   elif command -v pacman >/dev/null 2>&1; then
-    if run_priv pacman -S --noconfirm qemu-full android-tools xz unzip; then INSTALLED=1; fi
+    if run_priv pacman -S --noconfirm ca-certificates curl qemu-full android-tools xz unzip; then INSTALLED=1; fi
   fi
 
   if [ "$INSTALLED" -eq 0 ]; then

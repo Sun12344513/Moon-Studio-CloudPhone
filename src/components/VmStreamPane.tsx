@@ -97,9 +97,24 @@ export function VmStreamPane({
   const { tr } = useLanguage();
   const [zoom, setZoom] = useState(1);
   const [quality, setQuality] = useState<'auto' | 'high' | 'balanced' | 'saver'>('auto');
+  const [streamMode, setStreamMode] = useState<'auto' | 'mjpeg' | 'jpg'>('auto');
+  const [effectiveMode, setEffectiveMode] = useState<'mjpeg' | 'jpg'>('mjpeg');
+  const [targetFps, setTargetFps] = useState<number>(30);
+  const [mjpegNonce, setMjpegNonce] = useState(0);
+  const [mjpegLoaded, setMjpegLoaded] = useState(false);
+  const [jpgUrl, setJpgUrl] = useState<string | null>(null);
+  const jpgUrlRef = useRef<string | null>(null);
+  const [frameSource, setFrameSource] = useState<'adb' | 'qmp' | 'none' | null>(null);
+  const [frameLatencyMs, setFrameLatencyMs] = useState<number | null>(null);
+  const [actualFps, setActualFps] = useState<number | null>(null);
+  const [streamHint, setStreamHint] = useState<string | null>(null);
+  const [waitingSec, setWaitingSec] = useState(0);
+  const fpsWindowRef = useRef<number[]>([]);
   const [fullscreen, setFullscreen] = useState(false);
   const [rotation, setRotation] = useState<RotationMode>(vm.sensors?.rotation || 'portrait');
   const [shaking, setShaking] = useState(false);
+
+  const clampFps = (value: number) => Math.max(24, Math.min(120, Math.round(value)));
 
   // Multi-touch tracking
   const pointersRef = useRef<Map<number, ActivePointer>>(new Map());
@@ -191,10 +206,170 @@ export function VmStreamPane({
     return () => {
       stopCamera();
       stopMicrophone();
+      if (jpgUrlRef.current) {
+        URL.revokeObjectURL(jpgUrlRef.current);
+        jpgUrlRef.current = null;
+      }
       if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
       if (shakeTimerRef.current) clearTimeout(shakeTimerRef.current);
     };
   }, [stopCamera, stopMicrophone]);
+
+  // Keep effectiveMode aligned when user explicitly picks MJPEG or JPG
+  useEffect(() => {
+    if (streamMode === 'jpg') {
+      setEffectiveMode('jpg');
+      setMjpegLoaded(false);
+    } else if (streamMode === 'mjpeg') {
+      setEffectiveMode('mjpeg');
+      setMjpegLoaded(false);
+      setMjpegNonce((n) => n + 1);
+    } else {
+      setEffectiveMode('mjpeg');
+      setMjpegLoaded(false);
+      setMjpegNonce((n) => n + 1);
+    }
+  }, [streamMode, vm.id]);
+
+  // Track elapsed wait time & clear stale frame when VM stops
+  useEffect(() => {
+    if (vm.status !== 'running') {
+      setWaitingSec(0);
+      setMjpegLoaded(false);
+      setActualFps(null);
+      setFrameLatencyMs(null);
+      setStreamHint(null);
+      fpsWindowRef.current = [];
+      if (jpgUrlRef.current) {
+        URL.revokeObjectURL(jpgUrlRef.current);
+        jpgUrlRef.current = null;
+        setJpgUrl(null);
+      }
+      return;
+    }
+
+    const hasLive = (effectiveMode === 'mjpeg' && mjpegLoaded) || (effectiveMode === 'jpg' && Boolean(jpgUrl));
+    if (hasLive) {
+      setWaitingSec(0);
+      return;
+    }
+
+    const timer = window.setInterval(() => {
+      setWaitingSec((s) => s + 1);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [vm.status, effectiveMode, mjpegLoaded, jpgUrl]);
+
+  // Poll honest backend stream readiness status
+  useEffect(() => {
+    if (vm.status !== 'running') return;
+    let cancelled = false;
+    const pollStatus = async () => {
+      try {
+        const resp = await fetch(`/api/vms/${encodeURIComponent(vm.id)}/stream/status`, {
+          credentials: 'same-origin',
+        });
+        if (!resp.ok || cancelled) return;
+        const data = (await resp.json()) as {
+          captureSource?: 'adb' | 'qmp' | 'none';
+          reason?: string | null;
+          lastCaptureLatencyMs?: number | null;
+        };
+        if (cancelled) return;
+        if (data.captureSource) setFrameSource(data.captureSource);
+        if (typeof data.lastCaptureLatencyMs === 'number') {
+          setFrameLatencyMs(data.lastCaptureLatencyMs);
+        }
+        if (data.reason && !mjpegLoaded && !jpgUrlRef.current) {
+          setStreamHint(data.reason);
+        }
+      } catch {
+        // Non-fatal
+      }
+    };
+    void pollStatus();
+    const id = window.setInterval(() => {
+      void pollStatus();
+    }, 5000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
+  }, [vm.id, vm.status, mjpegLoaded]);
+
+  // JPG Snapshot polling mode (fallback when MJPEG fails or user selects JPG)
+  useEffect(() => {
+    if (vm.status !== 'running' || effectiveMode !== 'jpg') return;
+    let cancelled = false;
+    let timerId: number | null = null;
+    let activeAbort: AbortController | null = null;
+    let consecutiveFails = 0;
+
+    const intervalMs = Math.max(8, Math.round(1000 / clampFps(targetFps)));
+
+    const tick = async () => {
+      if (cancelled) return;
+      const started = performance.now();
+      activeAbort = new AbortController();
+      try {
+        const url = `/api/vms/${encodeURIComponent(vm.id)}/stream/frame.jpg?quality=${quality}&fps=${clampFps(targetFps)}&t=${Date.now()}`;
+        const resp = await fetch(url, {
+          credentials: 'same-origin',
+          signal: activeAbort.signal,
+          cache: 'no-store',
+        });
+        if (cancelled) return;
+        if (resp.ok) {
+          consecutiveFails = 0;
+          const srcHdr = resp.headers.get('X-Moon-Frame-Source');
+          if (srcHdr === 'adb' || srcHdr === 'qmp') setFrameSource(srcHdr);
+          const latHdr = Number(resp.headers.get('X-Moon-Frame-Latency-Ms'));
+          if (Number.isFinite(latHdr) && latHdr >= 0) setFrameLatencyMs(Math.round(latHdr));
+          const blob = await resp.blob();
+          if (cancelled) return;
+          const nextUrl = URL.createObjectURL(blob);
+          if (jpgUrlRef.current) URL.revokeObjectURL(jpgUrlRef.current);
+          jpgUrlRef.current = nextUrl;
+          setJpgUrl(nextUrl);
+          setStreamHint(null);
+
+          const now = performance.now();
+          fpsWindowRef.current = [...fpsWindowRef.current.filter((t) => now - t <= 1000), now];
+          setActualFps(fpsWindowRef.current.length);
+        } else {
+          consecutiveFails += 1;
+          setActualFps(0);
+          try {
+            const payload = (await resp.json()) as { reason?: string };
+            if (payload.reason) setStreamHint(payload.reason);
+          } catch {
+            // Keep prior hint
+          }
+        }
+      } catch {
+        if (!cancelled) {
+          consecutiveFails += 1;
+        }
+      }
+
+      if (cancelled) return;
+      const elapsed = performance.now() - started;
+      const nextDelay =
+        consecutiveFails > 0
+          ? Math.min(2000, 600 + consecutiveFails * 250)
+          : Math.max(4, intervalMs - elapsed);
+      timerId = window.setTimeout(() => {
+        void tick();
+      }, nextDelay);
+    };
+
+    void tick();
+    return () => {
+      cancelled = true;
+      if (timerId !== null) window.clearTimeout(timerId);
+      activeAbort?.abort();
+    };
+  }, [vm.id, vm.status, effectiveMode, quality, targetFps]);
 
   const toggleCamera = async () => {
     if (camState === 'active' || camState === 'requesting') {
@@ -538,6 +713,15 @@ export function VmStreamPane({
             </span>
             <span aria-hidden="true">·</span>
             <span>{runtimeLabel}</span>
+            {vm.status === 'running' && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="font-mono text-[#0A66FF] dark:text-[#60A5FA]">
+                  {effectiveMode.toUpperCase()} {clampFps(targetFps)}fps
+                  {actualFps !== null && effectiveMode === 'jpg' ? ` (${actualFps})` : ''}
+                </span>
+              </>
+            )}
             <span aria-hidden="true">·</span>
             <span className="font-mono text-[#111827] dark:text-slate-200">{vm.displayId}</span>
           </div>
@@ -603,73 +787,159 @@ export function VmStreamPane({
                 screenFocused ? 'ring-2 ring-[#0A66FF]' : ''
               } ${isLandscape ? 'aspect-[17.5/9]' : 'aspect-[9/17.5]'}`}
             >
+              {/* Real MJPEG stream (hidden until first frame loads) */}
+              {vm.status === 'running' && effectiveMode === 'mjpeg' && (
+                <img
+                  key={`mjpeg-${vm.id}-${mjpegNonce}-${targetFps}-${quality}`}
+                  src={`/api/vms/${encodeURIComponent(vm.id)}/stream/mjpeg?fps=${clampFps(targetFps)}&quality=${quality}&v=${mjpegNonce}`}
+                  alt={tr(`Luồng màn hình CloudPhone ${vm.name}`, `CloudPhone screen stream ${vm.name}`)}
+                  draggable={false}
+                  onLoad={() => {
+                    setMjpegLoaded(true);
+                    setStreamHint(null);
+                  }}
+                  onError={() => {
+                    setMjpegLoaded(false);
+                    setEffectiveMode('jpg');
+                    setStreamHint(
+                      tr(
+                        'Luồng MJPEG chưa sẵn sàng — đã tự động chuyển sang chế độ chụp JPG.',
+                        'MJPEG stream unavailable — automatically switched to JPG snapshot mode.',
+                      ),
+                    );
+                  }}
+                  className={`pointer-events-none absolute inset-0 h-full w-full bg-black object-contain transition-opacity duration-200 ${
+                    mjpegLoaded ? 'opacity-100' : 'opacity-0'
+                  }`}
+                />
+              )}
+
+              {/* Real JPG snapshot stream */}
+              {vm.status === 'running' && effectiveMode === 'jpg' && jpgUrl && (
+                <img
+                  src={jpgUrl}
+                  alt={tr(`Khung hình JPG CloudPhone ${vm.name}`, `CloudPhone JPG frame ${vm.name}`)}
+                  draggable={false}
+                  className="pointer-events-none absolute inset-0 h-full w-full bg-black object-contain"
+                />
+              )}
+
               {/* Camera punch hole */}
-              <div className="h-2.5 w-2.5 rounded-full bg-black/80 ring-1 ring-white/15" />
+              <div className="relative z-10 h-2.5 w-2.5 rounded-full bg-black/80 ring-1 ring-white/15" />
 
               {/* Multi-touch active rings */}
               {visiblePointers.map((p) => (
                 <span
                   key={p.id}
-                  className="pointer-events-none absolute h-8 w-8 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-[#0A66FF] bg-[#0A66FF]/20"
+                  className="pointer-events-none absolute z-20 h-8 w-8 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-[#0A66FF] bg-[#0A66FF]/20"
                   style={{ left: `${p.nx}%`, top: `${p.ny}%` }}
                 />
               ))}
 
-              {/* Honest Runtime Display */}
-              <div className="space-y-2.5 px-2">
-                <p className="font-mono text-[10px] uppercase tracking-wider text-white/50">
-                  {vm.androidVersion} · {vm.displayId}
-                </p>
-                <p className="font-display text-base font-semibold leading-snug text-white">
-                  {vm.status === 'running'
-                    ? tr('Đang chờ luồng hình ảnh CloudPhone', 'Waiting for CloudPhone video stream')
-                    : vm.status === 'starting'
-                      ? tr('Đang khởi động máy ảo...', 'Starting virtual device...')
-                      : vm.status === 'error'
-                        ? tr('Không thể khởi động CloudPhone', 'Unable to start CloudPhone')
-                        : tr('Máy ảo đang tắt', 'Virtual device is stopped')}
-                </p>
-                <p className="text-[11px] leading-relaxed text-white/65">
-                  {vm.status === 'error'
-                    ? tr(
-                        `Vui lòng thử lại hoặc liên hệ hỗ trợ. Mã lỗi: ${vm.lastErrorCode || 'MS-VM-001'}.`,
-                        `Please try again or contact support. Error code: ${vm.lastErrorCode || 'MS-VM-001'}.`,
-                      )
-                    : vm.runtimeMode === 'unavailable'
+              {/* Honest Runtime Display when no live frame is rendered yet */}
+              {!(
+                vm.status === 'running' &&
+                ((effectiveMode === 'mjpeg' && mjpegLoaded) ||
+                  (effectiveMode === 'jpg' && Boolean(jpgUrl)))
+              ) && (
+                <div className="relative z-10 space-y-2.5 px-2">
+                  <p className="font-mono text-[10px] uppercase tracking-wider text-white/50">
+                    {vm.androidVersion} · {vm.displayId}
+                  </p>
+                  <p className="font-display text-base font-semibold leading-snug text-white">
+                    {vm.status === 'running'
+                      ? effectiveMode === 'jpg'
+                        ? tr('Đang chờ khung hình JPG...', 'Waiting for JPG frames...')
+                        : tr('Đang chờ luồng MJPEG...', 'Waiting for MJPEG stream...')
+                      : vm.status === 'starting'
+                        ? tr('Đang khởi động máy ảo...', 'Starting virtual device...')
+                        : vm.status === 'error'
+                          ? tr('Không thể khởi động CloudPhone', 'Unable to start CloudPhone')
+                          : tr('Máy ảo đang tắt', 'Virtual device is stopped')}
+                  </p>
+                  <p className="text-[11px] leading-relaxed text-white/65">
+                    {vm.status === 'error'
                       ? tr(
-                          'Môi trường ảo hóa chưa sẵn sàng trên máy chủ này. Bạn vẫn có thể kiểm tra đa chạm, xoay màn hình, cảm biến và bàn phím.',
-                          'The virtualization runtime is not ready on this server yet. You can still test multi-touch, rotation, sensors, and keyboard controls.',
+                          `Vui lòng thử lại hoặc liên hệ hỗ trợ. Mã lỗi: ${vm.lastErrorCode || 'MS-VM-001'}.`,
+                          `Please try again or contact support. Error code: ${vm.lastErrorCode || 'MS-VM-001'}.`,
                         )
-                      : kbdEnabled
-                        ? tr(
-                            'Chế độ Bàn phím đang BẬT — chạm vào màn hình để mở bàn phím thiết bị và gõ trực tiếp.',
-                            'Keyboard mode is ON — tap the screen to open your device keyboard and type directly.',
-                          )
-                        : tr(
-                            'Chạm, giữ, vuốt, đa chạm (Ctrl+Cuộn để pinch) để điều khiển qua WebSocket.',
-                            'Tap, hold, swipe, multi-touch (Ctrl+Scroll to pinch) to control over WebSocket.',
-                          )}
-                </p>
+                      : vm.status === 'running' && streamHint
+                        ? streamHint
+                        : vm.runtimeMode === 'unavailable'
+                          ? tr(
+                              'Môi trường ảo hóa chưa sẵn sàng trên máy chủ này. Bạn vẫn có thể kiểm tra đa chạm, xoay màn hình, cảm biến và bàn phím.',
+                              'The virtualization runtime is not ready on this server yet. You can still test multi-touch, rotation, sensors, and keyboard controls.',
+                            )
+                          : kbdEnabled
+                            ? tr(
+                                'Chế độ Bàn phím đang BẬT — chạm vào màn hình để mở bàn phím thiết bị và gõ trực tiếp.',
+                                'Keyboard mode is ON — tap the screen to open your device keyboard and type directly.',
+                              )
+                            : tr(
+                                'Chạm, giữ, vuốt, đa chạm (Ctrl+Cuộn để pinch) để điều khiển qua WebSocket.',
+                                'Tap, hold, swipe, multi-touch (Ctrl+Scroll to pinch) to control over WebSocket.',
+                              )}
+                  </p>
 
-                {vm.status === 'error' && onCreateSupportForVm && (
-                  <button
-                    type="button"
-                    onPointerDown={(e) => e.stopPropagation()}
-                    onPointerUp={(e) => e.stopPropagation()}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onCreateSupportForVm(vm.displayId);
-                    }}
-                    className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-[#0A66FF] px-3.5 py-1.5 text-[11px] font-medium text-white hover:bg-[#0052D6]"
-                  >
-                    <LifeBuoy className="h-3.5 w-3.5" />
-                    <span>{tr('Tạo vé hỗ trợ ngay', 'Create support ticket')}</span>
-                  </button>
-                )}
-              </div>
+                  {vm.status === 'running' && (
+                    <div className="space-y-2 pt-1">
+                      <p className="font-mono text-[10px] text-white/45">
+                        {effectiveMode.toUpperCase()} · {clampFps(targetFps)} FPS
+                        {waitingSec > 0 ? tr(` · Đã chờ ${waitingSec}s`, ` · Waiting ${waitingSec}s`) : ''}
+                      </p>
+                      <div className="flex flex-wrap items-center justify-center gap-1.5">
+                        <button
+                          type="button"
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onPointerUp={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setStreamMode('jpg');
+                            setEffectiveMode('jpg');
+                          }}
+                          className="rounded-full bg-[#0A66FF] px-3 py-1 text-[10px] font-medium text-white hover:bg-[#0052D6]"
+                        >
+                          {tr('Chụp JPG', 'JPG mode')}
+                        </button>
+                        <button
+                          type="button"
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onPointerUp={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setStreamMode('mjpeg');
+                            setEffectiveMode('mjpeg');
+                            setMjpegLoaded(false);
+                            setMjpegNonce((n) => n + 1);
+                          }}
+                          className="rounded-full bg-white/15 px-3 py-1 text-[10px] font-medium text-white hover:bg-white/25"
+                        >
+                          {tr('Thử MJPEG', 'Try MJPEG')}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {vm.status === 'error' && onCreateSupportForVm && (
+                    <button
+                      type="button"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onPointerUp={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onCreateSupportForVm(vm.displayId);
+                      }}
+                      className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-[#0A66FF] px-3.5 py-1.5 text-[11px] font-medium text-white hover:bg-[#0052D6]"
+                    >
+                      <LifeBuoy className="h-3.5 w-3.5" />
+                      <span>{tr('Tạo vé hỗ trợ ngay', 'Create support ticket')}</span>
+                    </button>
+                  )}
+                </div>
+              )}
 
               {/* Navigation pill */}
-              <div className="h-1 w-20 rounded-full bg-white/30" />
+              <div className="relative z-10 h-1 w-20 rounded-full bg-white/30" />
             </div>
           </div>
         </div>
@@ -1198,12 +1468,98 @@ export function VmStreamPane({
           </div>
         </div>
 
-        {/* Stream Quality */}
-        <div className="moon-card rounded-[24px] p-5">
+        {/* Stream Quality, Mode (MJPEG/JPG) & FPS (24–120) */}
+        <div className="moon-card rounded-[24px] p-5 space-y-4">
           <h3 className="font-display text-sm font-semibold text-[#111827] dark:text-white">
-            {tr('Chất lượng stream', 'Stream quality')}
+            {tr('Chất lượng & Chế độ stream', 'Stream quality & mode')}
           </h3>
-          <div className="mt-3 grid grid-cols-2 gap-1.5">
+
+          <div className="space-y-1.5">
+            <span className="text-[11px] font-medium text-[#6B7280] dark:text-slate-400">
+              {tr('Chế độ hình ảnh', 'Stream mode')}
+            </span>
+            <div className="grid grid-cols-3 gap-1.5">
+              {(
+                [
+                  ['auto', tr('Tự động', 'Auto')],
+                  ['mjpeg', 'MJPEG'],
+                  ['jpg', tr('Chụp JPG', 'JPG')],
+                ] as const
+              ).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setStreamMode(key)}
+                  className={`rounded-xl px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                    streamMode === key
+                      ? 'bg-[#0A66FF] text-white'
+                      : 'bg-[#F3F4F6] text-[#374151] hover:bg-[#E5E7EB] dark:bg-white/10 dark:text-slate-300'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="font-medium text-[#6B7280] dark:text-slate-400">
+                {tr('Giới hạn FPS (24–120)', 'Target FPS (24–120)')}
+              </span>
+              <span className="font-mono font-semibold text-[#111827] dark:text-white">
+                {clampFps(targetFps)} FPS
+              </span>
+            </div>
+            <input
+              type="range"
+              aria-label={tr('Chọn FPS từ 24 đến 120', 'Target FPS slider from 24 to 120')}
+              min={24}
+              max={120}
+              step={1}
+              value={clampFps(targetFps)}
+              onChange={(e) => setTargetFps(clampFps(Number(e.target.value)))}
+              className="w-full accent-[#0A66FF]"
+            />
+            <div className="grid grid-cols-5 gap-1">
+              {([24, 30, 60, 90, 120] as const).map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => setTargetFps(preset)}
+                  className={`rounded-lg py-1 font-mono text-[11px] font-medium transition-colors ${
+                    clampFps(targetFps) === preset
+                      ? 'bg-[#111827] text-white dark:bg-[#0A66FF]'
+                      : 'bg-[#F3F4F6] text-[#374151] hover:bg-[#E5E7EB] dark:bg-white/10 dark:text-slate-300'
+                  }`}
+                >
+                  {preset}
+                </button>
+              ))}
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-[#6B7280] dark:text-slate-400">
+              <span>
+                {tr('Nguồn', 'Source')}:{' '}
+                <strong className="font-mono text-[#111827] dark:text-white">
+                  {frameSource && frameSource !== 'none' ? frameSource.toUpperCase() : '—'}
+                </strong>
+              </span>
+              <span>
+                {tr('Thực tế', 'Actual')}:{' '}
+                <strong className="font-mono text-[#111827] dark:text-white">
+                  {actualFps !== null ? `${actualFps} fps` : '—'}
+                </strong>
+              </span>
+              <span>
+                {tr('Độ trễ', 'Latency')}:{' '}
+                <strong className="font-mono text-[#111827] dark:text-white">
+                  {frameLatencyMs !== null ? `${frameLatencyMs} ms` : '—'}
+                </strong>
+              </span>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-1.5 border-t border-black/[0.06] pt-3 dark:border-white/[0.08]">
             {(
               [
                 ['auto', tr('Tự động', 'Auto')],

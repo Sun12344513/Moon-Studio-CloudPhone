@@ -1,9 +1,9 @@
 // server.ts
 import "dotenv/config";
 import crypto7 from "node:crypto";
-import fs8 from "node:fs";
+import fs9 from "node:fs";
 import http from "node:http";
-import path8 from "node:path";
+import path9 from "node:path";
 import cookieParser from "cookie-parser";
 import express from "express";
 import multer from "multer";
@@ -970,45 +970,399 @@ function sweepExpiredGuests() {
   return expiredIds.size;
 }
 
-// server/hostProbe.ts
+// server/adapters/screenStreamAdapter.ts
+import { execFile, execFileSync } from "node:child_process";
 import fs3 from "node:fs";
-import os from "node:os";
+import net from "node:net";
 import path3 from "node:path";
-import { execFileSync } from "node:child_process";
+var MIN_STREAM_FPS = 24;
+var MAX_STREAM_FPS = 120;
+var DEFAULT_STREAM_FPS = 30;
+var MJPEG_BOUNDARY = "moonframe";
+function clampStreamFps(raw) {
+  const num = Number(raw);
+  if (!Number.isFinite(num)) return DEFAULT_STREAM_FPS;
+  return Math.max(MIN_STREAM_FPS, Math.min(MAX_STREAM_FPS, Math.round(num)));
+}
+function normalizeStreamQuality(raw) {
+  const value = String(raw || "").toLowerCase();
+  if (value === "high" || value === "balanced" || value === "saver" || value === "auto") {
+    return value;
+  }
+  return "auto";
+}
+function getFfmpegQualityArgs(quality) {
+  switch (quality) {
+    case "high":
+      return ["-q:v", "3"];
+    case "balanced":
+      return ["-q:v", "6"];
+    case "saver":
+      return ["-vf", "scale=min(540\\,iw):-2", "-q:v", "10"];
+    case "auto":
+    default:
+      return ["-q:v", "5"];
+  }
+}
+function buildMjpegFrameChunk(jpegBuffer, boundary = MJPEG_BOUNDARY) {
+  const header = Buffer.from(
+    `--${boundary}\r
+Content-Type: image/jpeg\r
+Content-Length: ${jpegBuffer.length}\r
+\r
+`,
+    "ascii"
+  );
+  return Buffer.concat([header, jpegBuffer, Buffer.from("\r\n", "ascii")]);
+}
+function parseQmpScreendumpOk(raw) {
+  const lines = raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  let sawOkReturn = false;
+  for (const line of lines) {
+    try {
+      const parsed = JSON.parse(line);
+      if (parsed.error) return false;
+      if (parsed.return && typeof parsed.return === "object") {
+        sawOkReturn = true;
+      }
+    } catch {
+    }
+  }
+  return sawOkReturn;
+}
+var binaryCheckCache = /* @__PURE__ */ new Map();
+function hasSystemBinary(name) {
+  const cached = binaryCheckCache.get(name);
+  if (cached && Date.now() - cached.checkedAt < 3e4) return cached.ok;
+  let ok = false;
+  try {
+    execFileSync("which", [name], { stdio: "ignore", timeout: 1500 });
+    ok = true;
+  } catch {
+    ok = false;
+  }
+  binaryCheckCache.set(name, { ok, checkedAt: Date.now() });
+  return ok;
+}
+function encodeImageToJpeg(inputBuffer, quality, timeoutMs = 2500) {
+  if (!hasSystemBinary("ffmpeg") || inputBuffer.length === 0) {
+    return Promise.resolve(null);
+  }
+  return new Promise((resolve) => {
+    const args = [
+      "-hide_banner",
+      "-loglevel",
+      "error",
+      "-f",
+      "image2pipe",
+      "-i",
+      "pipe:0",
+      "-frames:v",
+      "1",
+      ...getFfmpegQualityArgs(quality),
+      "-f",
+      "mjpeg",
+      "pipe:1"
+    ];
+    const proc = execFile(
+      "ffmpeg",
+      args,
+      {
+        encoding: "buffer",
+        shell: false,
+        timeout: timeoutMs,
+        maxBuffer: 16 * 1024 * 1024
+      },
+      (err, stdout) => {
+        if (err || !Buffer.isBuffer(stdout) || stdout.length < 4) {
+          resolve(null);
+          return;
+        }
+        if (stdout[0] !== 255 || stdout[1] !== 216) {
+          resolve(null);
+          return;
+        }
+        resolve(stdout);
+      }
+    );
+    proc.stdin?.on("error", () => {
+    });
+    proc.stdin?.end(inputBuffer);
+  });
+}
+function isPngBuffer(buf) {
+  return buf.length > 8 && buf[0] === 137 && buf[1] === 80 && buf[2] === 78 && buf[3] === 71;
+}
+function captureAdbScreencapPng(adbBin, adbPort, timeoutMs = 2200) {
+  return new Promise((resolve) => {
+    execFile(
+      adbBin,
+      ["-s", `127.0.0.1:${adbPort}`, "exec-out", "screencap", "-p"],
+      {
+        encoding: "buffer",
+        shell: false,
+        timeout: timeoutMs,
+        maxBuffer: 24 * 1024 * 1024
+      },
+      (err, stdout) => {
+        if (err || !Buffer.isBuffer(stdout) || !isPngBuffer(stdout)) {
+          resolve(null);
+          return;
+        }
+        resolve(stdout);
+      }
+    );
+  });
+}
+function captureQmpScreendumpPpm(qmpSocketPath, ppmPath, timeoutMs = 2200) {
+  if (!qmpSocketPath || !fs3.existsSync(qmpSocketPath)) {
+    return Promise.resolve(null);
+  }
+  return new Promise((resolve) => {
+    let settled = false;
+    let raw = "";
+    let step = "greeting";
+    const socket = net.createConnection(qmpSocketPath);
+    const finish = (buf) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try {
+        socket.destroy();
+      } catch {
+      }
+      resolve(buf);
+    };
+    const timer = setTimeout(() => finish(null), timeoutMs);
+    socket.on("error", () => finish(null));
+    socket.on("data", (chunk) => {
+      raw += chunk.toString("utf8");
+      if (step === "greeting" && raw.includes('"QMP"')) {
+        step = "caps";
+        raw = "";
+        socket.write(`${JSON.stringify({ execute: "qmp_capabilities" })}
+`);
+      } else if (step === "caps" && raw.includes('"return"')) {
+        step = "dump";
+        raw = "";
+        socket.write(
+          `${JSON.stringify({ execute: "screendump", arguments: { filename: ppmPath } })}
+`
+        );
+      } else if (step === "dump" && (raw.includes('"return"') || raw.includes('"error"'))) {
+        if (!parseQmpScreendumpOk(raw)) {
+          finish(null);
+          return;
+        }
+        try {
+          const ppmBuf = fs3.readFileSync(ppmPath);
+          if (ppmBuf.length > 16 && ppmBuf[0] === 80 && ppmBuf[1] === 54) {
+            finish(ppmBuf);
+            return;
+          }
+        } catch {
+        }
+        finish(null);
+      }
+    });
+  });
+}
+var ScreenStreamService = class {
+  constructor() {
+    this.cache = /* @__PURE__ */ new Map();
+    this.inFlight = /* @__PURE__ */ new Map();
+    this.meta = /* @__PURE__ */ new Map();
+  }
+  clearVm(vmId) {
+    this.cache.delete(vmId);
+    this.inFlight.delete(vmId);
+    this.meta.delete(vmId);
+  }
+  getStatus(vm, options) {
+    const ffmpegAvailable = hasSystemBinary("ffmpeg");
+    const qmpSocketReady = Boolean(options.qmpSocketPath && fs3.existsSync(options.qmpSocketPath));
+    const adbForwardActive = Boolean(options.adbAvailable && options.adbForwardActive && vm.adbPort);
+    const saved = this.meta.get(vm.id);
+    const running = vm.status === "running";
+    let captureSource = saved?.lastSource ?? "none";
+    if (captureSource === "none") {
+      if (adbForwardActive) captureSource = "adb";
+      else if (qmpSocketReady) captureSource = "qmp";
+    }
+    let reason = saved?.lastReason ?? null;
+    if (!running) {
+      reason = "M\xE1y \u1EA3o ch\u01B0a \u1EDF tr\u1EA1ng th\xE1i \u0111ang ch\u1EA1y.";
+    } else if (!adbForwardActive && !qmpSocketReady) {
+      reason = "Ch\u01B0a c\xF3 k\xEAnh ADB forward ho\u1EB7c socket QMP t\u1EEB ti\u1EBFn tr\xECnh QEMU.";
+    } else if (!ffmpegAvailable && !adbForwardActive) {
+      reason = "Thi\u1EBFu ffmpeg \u0111\u1EC3 chuy\u1EC3n \u0111\u1ED5i khung h\xECnh QMP sang JPG/MJPEG.";
+    }
+    return {
+      vmId: vm.id,
+      status: vm.status,
+      running,
+      captureSource: running ? captureSource : "none",
+      ffmpegAvailable,
+      qmpSocketReady,
+      adbForwardActive,
+      minFps: MIN_STREAM_FPS,
+      maxFps: MAX_STREAM_FPS,
+      defaultFps: DEFAULT_STREAM_FPS,
+      supportedModes: ["auto", "mjpeg", "jpg"],
+      lastFrameAt: saved?.lastFrameAt ?? null,
+      lastFrameBytes: saved?.lastFrameBytes ?? null,
+      lastCaptureLatencyMs: saved?.lastCaptureLatencyMs ?? null,
+      reason
+    };
+  }
+  async captureFrame(vm, vmRootDir, options) {
+    if (vm.status !== "running") {
+      return {
+        ok: false,
+        buffer: null,
+        contentType: null,
+        source: "none",
+        latencyMs: 0,
+        capturedAt: null,
+        reason: "M\xE1y \u1EA3o ch\u01B0a \u1EDF tr\u1EA1ng th\xE1i \u0111ang ch\u1EA1y."
+      };
+    }
+    const fps = clampStreamFps(options.fps);
+    const ttlMs = Math.max(6, Math.floor(1e3 / fps) - 2);
+    const cached = this.cache.get(vm.id);
+    if (cached && cached.result.ok && cached.quality === options.quality && Date.now() - cached.capturedAtMs <= ttlMs && (!options.requireJpeg || cached.result.contentType === "image/jpeg")) {
+      return cached.result;
+    }
+    const inflight = this.inFlight.get(vm.id);
+    if (inflight) {
+      return inflight;
+    }
+    const task = this.doCapture(vm, vmRootDir, options).finally(() => {
+      this.inFlight.delete(vm.id);
+    });
+    this.inFlight.set(vm.id, task);
+    return task;
+  }
+  async doCapture(vm, vmRootDir, options) {
+    const startMs = Date.now();
+    const ffmpegAvailable = hasSystemBinary("ffmpeg");
+    if (options.adbAvailable && options.adbForwardActive && vm.adbPort) {
+      const pngBuf = await captureAdbScreencapPng(options.adbBin, vm.adbPort);
+      if (pngBuf) {
+        if (ffmpegAvailable) {
+          const jpgBuf = await encodeImageToJpeg(pngBuf, options.quality);
+          if (jpgBuf) {
+            return this.recordSuccess(vm.id, jpgBuf, "image/jpeg", "adb", Date.now() - startMs, options.quality);
+          }
+        }
+        if (!options.requireJpeg) {
+          return this.recordSuccess(vm.id, pngBuf, "image/png", "adb", Date.now() - startMs, options.quality);
+        }
+      }
+    }
+    if (options.qmpSocketPath && fs3.existsSync(options.qmpSocketPath)) {
+      const ppmPath = path3.join(vmRootDir, "screen.ppm");
+      const ppmBuf = await captureQmpScreendumpPpm(options.qmpSocketPath, ppmPath);
+      if (ppmBuf) {
+        const jpgBuf = await encodeImageToJpeg(ppmBuf, options.quality);
+        if (jpgBuf) {
+          return this.recordSuccess(vm.id, jpgBuf, "image/jpeg", "qmp", Date.now() - startMs, options.quality);
+        }
+        return this.recordFailure(
+          vm.id,
+          Date.now() - startMs,
+          "\u0110\xE3 l\u1EA5y framebuffer t\u1EEB QMP nh\u01B0ng thi\u1EBFu ffmpeg \u0111\u1EC3 m\xE3 h\xF3a sang JPG/MJPEG."
+        );
+      }
+    }
+    return this.recordFailure(
+      vm.id,
+      Date.now() - startMs,
+      "Ch\u01B0a nh\u1EADn \u0111\u01B0\u1EE3c khung h\xECnh th\u1EADt t\u1EEB Android (ADB/QMP). M\xE1y \u1EA3o c\xF3 th\u1EC3 v\u1EABn \u0111ang kh\u1EDFi \u0111\u1ED9ng."
+    );
+  }
+  recordSuccess(vmId, buffer, contentType, source, latencyMs, quality) {
+    const capturedAt = (/* @__PURE__ */ new Date()).toISOString();
+    const result = {
+      ok: true,
+      buffer,
+      contentType,
+      source,
+      latencyMs,
+      capturedAt,
+      reason: null
+    };
+    this.cache.set(vmId, { result, capturedAtMs: Date.now(), quality });
+    this.meta.set(vmId, {
+      lastFrameAt: capturedAt,
+      lastFrameBytes: buffer.length,
+      lastCaptureLatencyMs: latencyMs,
+      lastSource: source,
+      lastReason: null
+    });
+    return result;
+  }
+  recordFailure(vmId, latencyMs, reason) {
+    const prev = this.meta.get(vmId);
+    this.meta.set(vmId, {
+      lastFrameAt: prev?.lastFrameAt ?? null,
+      lastFrameBytes: prev?.lastFrameBytes ?? null,
+      lastCaptureLatencyMs: latencyMs,
+      lastSource: "none",
+      lastReason: reason
+    });
+    return {
+      ok: false,
+      buffer: null,
+      contentType: null,
+      source: "none",
+      latencyMs,
+      capturedAt: null,
+      reason
+    };
+  }
+};
+var screenStreamService = new ScreenStreamService();
+
+// server/hostProbe.ts
+import fs4 from "node:fs";
+import os from "node:os";
+import path4 from "node:path";
+import { execFileSync as execFileSync2 } from "node:child_process";
 function ensureExecutable(candidate) {
   try {
-    fs3.accessSync(candidate, fs3.constants.X_OK);
+    fs4.accessSync(candidate, fs4.constants.X_OK);
   } catch {
     try {
-      fs3.chmodSync(candidate, 493);
+      fs4.chmodSync(candidate, 493);
     } catch {
     }
   }
   return candidate;
 }
 function resolveRuntimeBinary(name) {
-  if (path3.isAbsolute(name) && fs3.existsSync(name)) return ensureExecutable(name);
-  const localCandidate = path3.join(RUNTIME_DIR, "bin", name);
-  if (fs3.existsSync(localCandidate)) return ensureExecutable(localCandidate);
-  const nestedCandidate = path3.join(RUNTIME_DIR, "bin", "bin", name);
-  if (fs3.existsSync(nestedCandidate)) return ensureExecutable(nestedCandidate);
+  if (path4.isAbsolute(name) && fs4.existsSync(name)) return ensureExecutable(name);
+  const localCandidate = path4.join(RUNTIME_DIR, "bin", name);
+  if (fs4.existsSync(localCandidate)) return ensureExecutable(localCandidate);
+  const nestedCandidate = path4.join(RUNTIME_DIR, "bin", "bin", name);
+  if (fs4.existsSync(nestedCandidate)) return ensureExecutable(nestedCandidate);
   return name;
 }
 function isLikelyValidDiskImageFile(filePath) {
   try {
-    const stat = fs3.statSync(filePath);
+    const stat = fs4.statSync(filePath);
     if (!stat.isFile() || stat.size < 1024 * 1024) return false;
-    const fd = fs3.openSync(filePath, "r");
+    const fd = fs4.openSync(filePath, "r");
     try {
       const head = Buffer.alloc(64);
-      const read = fs3.readSync(fd, head, 0, 64, 0);
+      const read = fs4.readSync(fd, head, 0, 64, 0);
       const sample = head.subarray(0, read).toString("utf8").trimStart().toLowerCase();
       if (sample.startsWith("<!doctype") || sample.startsWith("<html") || sample.startsWith('{"error"')) {
         return false;
       }
       return true;
     } finally {
-      fs3.closeSync(fd);
+      fs4.closeSync(fd);
     }
   } catch {
     return false;
@@ -1016,18 +1370,18 @@ function isLikelyValidDiskImageFile(filePath) {
 }
 function getCommandVersion(bin, args = ["--version"]) {
   try {
-    const out = execFileSync(bin, args, {
+    const out = execFileSync2(bin, args, {
       stdio: ["ignore", "pipe", "ignore"],
       timeout: 2e3
     }).toString("utf8").trim().split("\n")[0];
     return out || "installed";
   } catch {
     try {
-      if (path3.isAbsolute(bin)) {
-        fs3.accessSync(bin, fs3.constants.X_OK);
+      if (path4.isAbsolute(bin)) {
+        fs4.accessSync(bin, fs4.constants.X_OK);
         return "installed";
       }
-      execFileSync("which", [bin], { stdio: "ignore", timeout: 1500 });
+      execFileSync2("which", [bin], { stdio: "ignore", timeout: 1500 });
       return "installed";
     } catch {
       return null;
@@ -1038,7 +1392,7 @@ function checkDockerDaemon() {
   const ver = getCommandVersion("docker");
   if (!ver) return { installed: false, running: false };
   try {
-    execFileSync("docker", ["info"], { stdio: "ignore", timeout: 2e3 });
+    execFileSync2("docker", ["info"], { stdio: "ignore", timeout: 2e3 });
     return { installed: true, running: true };
   } catch {
     return { installed: true, running: false };
@@ -1046,8 +1400,8 @@ function checkDockerDaemon() {
 }
 function checkDiskSpaceMb(targetPath) {
   try {
-    if (typeof fs3.statfsSync === "function") {
-      const stat = fs3.statfsSync(targetPath);
+    if (typeof fs4.statfsSync === "function") {
+      const stat = fs4.statfsSync(targetPath);
       const freeMb = Math.round(Number(stat.bavail) * Number(stat.bsize) / (1024 * 1024));
       const totalMb = Math.round(Number(stat.blocks) * Number(stat.bsize) / (1024 * 1024));
       return { freeMb, totalMb };
@@ -1059,14 +1413,14 @@ function checkDiskSpaceMb(targetPath) {
 function findAndroidImages() {
   const found = [];
   const configured = process.env.ANDROID_IMAGE_PATH?.trim();
-  if (configured && fs3.existsSync(configured) && isLikelyValidDiskImageFile(configured)) {
+  if (configured && fs4.existsSync(configured) && isLikelyValidDiskImageFile(configured)) {
     found.push(configured);
   }
-  if (fs3.existsSync(IMAGES_DIR)) {
-    const entries = fs3.readdirSync(IMAGES_DIR, { withFileTypes: true });
+  if (fs4.existsSync(IMAGES_DIR)) {
+    const entries = fs4.readdirSync(IMAGES_DIR, { withFileTypes: true });
     for (const entry of entries) {
       if (entry.isFile() && /\.(img|qcow2|iso|raw)$/i.test(entry.name)) {
-        const full = path3.join(IMAGES_DIR, entry.name);
+        const full = path4.join(IMAGES_DIR, entry.name);
         if (isLikelyValidDiskImageFile(full)) {
           found.push(full);
         }
@@ -1093,8 +1447,8 @@ function probeHostCapabilities() {
   const tcgAvailable = qemuX86Available || qemuArmAvailable;
   let kvmAvailable = false;
   try {
-    if (fs3.existsSync("/dev/kvm")) {
-      fs3.accessSync("/dev/kvm", fs3.constants.R_OK | fs3.constants.W_OK);
+    if (fs4.existsSync("/dev/kvm")) {
+      fs4.accessSync("/dev/kvm", fs4.constants.R_OK | fs4.constants.W_OK);
       kvmAvailable = true;
     }
   } catch {
@@ -1102,7 +1456,7 @@ function probeHostCapabilities() {
   }
   let dataDirWritable = false;
   try {
-    fs3.accessSync(DATA_DIR, fs3.constants.R_OK | fs3.constants.W_OK);
+    fs4.accessSync(DATA_DIR, fs4.constants.R_OK | fs4.constants.W_OK);
     dataDirWritable = true;
   } catch {
     dataDirWritable = false;
@@ -1229,9 +1583,9 @@ function probeHostCapabilities() {
 
 // server/proxyManager.ts
 import crypto5 from "node:crypto";
-import fs6 from "node:fs";
-import path6 from "node:path";
-import { execFile } from "node:child_process";
+import fs7 from "node:fs";
+import path7 from "node:path";
+import { execFile as execFile2 } from "node:child_process";
 
 // server/adapters/notificationAdapter.ts
 function buildVmFailureMessage(displayId) {
@@ -1263,7 +1617,7 @@ function dispatchDevicePush(notification, devices) {
 }
 
 // server/adapters/proxyAdapter.ts
-import net from "node:net";
+import net2 from "node:net";
 import tls from "node:tls";
 var PROXY_FAILURE_META = {
   "MS-NET-401": { label: "Proxy kh\xF4ng ph\u1EA3n h\u1ED3i", displayStatus: "Offline", isTransient: true },
@@ -1682,16 +2036,16 @@ function extractIpFromHttpBody(body) {
   try {
     const json = JSON.parse(trimmed);
     const candidate = (json.ip || json.origin || "").split(",")[0].trim();
-    if (candidate && net.isIP(candidate)) return candidate;
+    if (candidate && net2.isIP(candidate)) return candidate;
   } catch {
     const match = trimmed.match(/\b(?:\d{1,3}\.){3}\d{1,3}\b/);
-    if (match && net.isIP(match[0])) return match[0];
+    if (match && net2.isIP(match[0])) return match[0];
   }
   return null;
 }
 function openRawSocket(host, port, timeoutMs) {
   return new Promise((resolve, reject) => {
-    const socket = net.connect({ host, port });
+    const socket = net2.connect({ host, port });
     let settled = false;
     socket.setTimeout(timeoutMs);
     socket.once("connect", () => {
@@ -1959,14 +2313,15 @@ User-Agent: MoonStudio-CloudPhone/2.0\r
 
 // server/vmManager.ts
 import crypto4 from "node:crypto";
-import fs5 from "node:fs";
-import path5 from "node:path";
+import fs6 from "node:fs";
+import os2 from "node:os";
+import path6 from "node:path";
 import { spawn } from "node:child_process";
 
 // server/adapters/runtimeAdapter.ts
-import fs4 from "node:fs";
-import net2 from "node:net";
-import path4 from "node:path";
+import fs5 from "node:fs";
+import net3 from "node:net";
+import path5 from "node:path";
 function isHostFwdError(stderr) {
   return /could not set up host forwarding rule|hostfwd|address already in use|failed to bind|eaddrinuse/i.test(
     stderr
@@ -1981,9 +2336,12 @@ function isVncPortError(stderr) {
 function isVncUnsupportedError(stderr) {
   return /-vnc:\s*invalid option|vnc.*not supported|vnc support.*disabled/i.test(stderr);
 }
+function isQmpError(stderr) {
+  return /-qmp|qmp.*socket|failed to bind socket|unix:/i.test(stderr);
+}
 function canBindLocalPort(port, host) {
   return new Promise((resolve) => {
-    const server = net2.createServer();
+    const server = net3.createServer();
     server.unref();
     server.once("error", () => {
       resolve(null);
@@ -2051,13 +2409,13 @@ function buildQemuLaunchPlan(vm, vmRootDir, caps, options) {
   const qemuBin = caps.qemuX86Available ? process.env.QEMU_BIN_X86_64 || "qemu-system-x86_64" : process.env.QEMU_BIN_ARM64 || "qemu-system-aarch64";
   const useKvm = preferKvm !== "false" && preferKvm !== "0" && preferKvm !== "tcg" && caps.kvmAvailable;
   const mode = useKvm ? "qemu-kvm" : "qemu-tcg";
-  const diskPath = path4.join(vmRootDir, "userdata.qcow2");
+  const diskPath = path5.join(vmRootDir, "userdata.qcow2");
   const netdevMode = options?.netdevMode || "user-hostfwd";
   const adbPort = options?.adbPort ?? vm.adbPort ?? 5555;
   const vncPort = options?.vncPort ?? vm.vncPort ?? 5900;
   const vncDisplay = Math.max(0, vncPort - 5900);
   const args = [];
-  if (options?.biosDir && fs4.existsSync(options.biosDir)) {
+  if (options?.biosDir && fs5.existsSync(options.biosDir)) {
     args.push("-L", options.biosDir);
   }
   args.push(
@@ -2070,7 +2428,7 @@ function buildQemuLaunchPlan(vm, vmRootDir, caps, options) {
     "-drive",
     `file=${imagePath},format=raw,if=virtio,readonly=on`
   );
-  if (fs4.existsSync(diskPath)) {
+  if (fs5.existsSync(diskPath)) {
     args.push("-drive", `file=${diskPath},format=qcow2,if=virtio`);
   }
   if (useKvm) {
@@ -2081,6 +2439,9 @@ function buildQemuLaunchPlan(vm, vmRootDir, caps, options) {
   args.push("-display", "none");
   if (options?.enableVnc !== false) {
     args.push("-vnc", `127.0.0.1:${vncDisplay}`);
+  }
+  if (options?.qmpSocketPath) {
+    args.push("-qmp", `unix:${options.qmpSocketPath},server=on,wait=off`);
   }
   if (netdevMode === "user-hostfwd") {
     args.push(
@@ -2124,6 +2485,30 @@ var VmManager = class {
     this.restartTimers = /* @__PURE__ */ new Map();
     this.restartAttempts = /* @__PURE__ */ new Map();
     this.activeNetdevModes = /* @__PURE__ */ new Map();
+    this.activeQmpSockets = /* @__PURE__ */ new Map();
+  }
+  getAdbForwardActive(vmId) {
+    const mode = this.activeNetdevModes.get(vmId);
+    return mode === "user-hostfwd";
+  }
+  getQmpSocketPath(vmId) {
+    return this.activeQmpSockets.get(vmId) ?? null;
+  }
+  resolveSafeQmpSocketPath(vmRoot, vmId) {
+    const candidate = path6.join(vmRoot, "qmp.sock");
+    if (Buffer.byteLength(candidate, "utf8") < 96) {
+      return candidate;
+    }
+    return path6.join(os2.tmpdir(), `ms-qmp-${vmId}.sock`);
+  }
+  cleanupQmpSocket(vmId, explicitPath) {
+    const sockPath = explicitPath ?? this.activeQmpSockets.get(vmId);
+    this.activeQmpSockets.delete(vmId);
+    if (!sockPath) return;
+    try {
+      if (fs6.existsSync(sockPath)) fs6.unlinkSync(sockPath);
+    } catch {
+    }
   }
   clearRestartTimer(vmId) {
     const timer = this.restartTimers.get(vmId);
@@ -2290,10 +2675,10 @@ var VmManager = class {
     }
     try {
       const vmRoot = store.getVmRootDir(vmId);
-      const logDir = path5.join(vmRoot, "logs");
-      if (!fs5.existsSync(logDir)) fs5.mkdirSync(logDir, { recursive: true });
-      fs5.appendFileSync(
-        path5.join(logDir, "vm.log"),
+      const logDir = path6.join(vmRoot, "logs");
+      if (!fs6.existsSync(logDir)) fs6.mkdirSync(logDir, { recursive: true });
+      fs6.appendFileSync(
+        path6.join(logDir, "vm.log"),
         `[${entry.timestamp}] [${source.toUpperCase()}] [${level.toUpperCase()}] ${message}
 `,
         "utf8"
@@ -2322,7 +2707,7 @@ var VmManager = class {
       name: params.name.trim() || `Moon Pixel ${seq}`,
       androidVersion: "Android 15 (AOSP)",
       deviceProfile: "Pixel-style profile (1080\xD72400 @ 420dpi)",
-      imageSourceLabel: caps.androidImagesFound.length > 0 ? path5.basename(caps.androidImagesFound[0]) : "Android 15 AOSP (ch\u01B0a g\u1EAFn image)",
+      imageSourceLabel: caps.androidImagesFound.length > 0 ? path6.basename(caps.androidImagesFound[0]) : "Android 15 AOSP (ch\u01B0a g\u1EAFn image)",
       cpuCores: params.cpuCores,
       ramMb: params.ramMb,
       diskGb: params.diskGb,
@@ -2379,9 +2764,9 @@ var VmManager = class {
     };
     const vmRoot = store.getVmRootDir(vm.id);
     store.getVmStorageRoot(vm.id);
-    fs5.writeFileSync(path5.join(vmRoot, "vm-config.json"), JSON.stringify(vm, null, 2), "utf8");
-    fs5.writeFileSync(
-      path5.join(vmRoot, "root-policy.json"),
+    fs6.writeFileSync(path6.join(vmRoot, "vm-config.json"), JSON.stringify(vm, null, 2), "utf8");
+    fs6.writeFileSync(
+      path6.join(vmRoot, "root-policy.json"),
       JSON.stringify(vm.rootPolicy, null, 2),
       "utf8"
     );
@@ -2555,23 +2940,29 @@ CloudPhone c\u1EE7a b\u1EA1n \u0111\xE3 s\u1EB5n s\xE0ng \u0111\u1EC3 kh\u1EDFi 
           `[${vm.displayId}] C\u1ED5ng VNC ${preferredVnc} \u0111ang b\u1EADn \u2014 t\u1EF1 \u0111\u1ED9ng chuy\u1EC3n sang c\u1ED5ng tr\u1ED1ng ${activeVncPort}.`
         );
       }
-      const candidateBiosDir = path5.join(RUNTIME_DIR, "share", "qemu");
-      const biosDir = fs5.existsSync(candidateBiosDir) ? candidateBiosDir : null;
+      const candidateBiosDir = path6.join(RUNTIME_DIR, "share", "qemu");
+      const biosDir = fs6.existsSync(candidateBiosDir) ? candidateBiosDir : null;
+      const qmpSocketPath = this.resolveSafeQmpSocketPath(vmRoot, vm.id);
       let activeNetdevMode = "user-hostfwd";
       let enableVnc = true;
+      let enableQmp = true;
       let triedAltHostFwd = false;
       let triedAltVnc = false;
       let lastDetail = "";
       let activeChild = null;
       let activePlan = plan;
-      for (let attempt = 1; attempt <= 6; attempt++) {
+      for (let attempt = 1; attempt <= 7; attempt++) {
         if (this.manualStops.has(vm.id)) break;
+        if (enableQmp) {
+          this.cleanupQmpSocket(vm.id, qmpSocketPath);
+        }
         activePlan = buildQemuLaunchPlan(vm, vmRoot, caps, {
           adbPort: activeAdbPort,
           vncPort: activeVncPort,
           netdevMode: activeNetdevMode,
           biosDir,
-          enableVnc
+          enableVnc,
+          qmpSocketPath: enableQmp ? qmpSocketPath : null
         });
         const resolvedBin = resolveRuntimeBinary(activePlan.binary);
         const child = spawn(resolvedBin, activePlan.args, {
@@ -2667,6 +3058,17 @@ CloudPhone c\u1EE7a b\u1EA1n \u0111\xE3 s\u1EB5n s\xE0ng \u0111\u1EC3 kh\u1EDFi 
           );
           continue;
         }
+        if (enableQmp && isQmpError(lastDetail)) {
+          enableQmp = false;
+          this.cleanupQmpSocket(vm.id, qmpSocketPath);
+          this.appendLog(
+            vm.id,
+            "qemu",
+            "warn",
+            `[${vm.displayId}] Kh\xF4ng t\u1EA1o \u0111\u01B0\u1EE3c socket QMP \u2014 ti\u1EBFp t\u1EE5c kh\u1EDFi \u0111\u1ED9ng QEMU kh\xF4ng k\xE8m QMP.`
+          );
+          continue;
+        }
         if (enableVnc && isVncPortError(lastDetail) && !triedAltVnc) {
           triedAltVnc = true;
           reservedVnc.add(activeVncPort);
@@ -2723,6 +3125,11 @@ CloudPhone c\u1EE7a b\u1EA1n \u0111\xE3 s\u1EB5n s\xE0ng \u0111\u1EC3 kh\u1EDFi 
         return vm;
       }
       this.activeNetdevModes.set(vm.id, activeNetdevMode);
+      if (enableQmp) {
+        this.activeQmpSockets.set(vm.id, qmpSocketPath);
+      } else {
+        this.cleanupQmpSocket(vm.id, qmpSocketPath);
+      }
       vm.adbPort = activeAdbPort;
       vm.vncPort = activeVncPort;
       vm.pid = activeChild.pid || null;
@@ -2746,6 +3153,8 @@ CloudPhone c\u1EE7a b\u1EA1n \u0111\xE3 s\u1EB5n s\xE0ng \u0111\u1EC3 kh\u1EDFi 
           this.processes.delete(vm.id);
         }
         this.activeNetdevModes.delete(vm.id);
+        this.cleanupQmpSocket(vm.id, qmpSocketPath);
+        screenStreamService.clearVm(vm.id);
         this.appendLog(
           vm.id,
           "qemu",
@@ -2850,6 +3259,8 @@ CloudPhone c\u1EE7a b\u1EA1n \u0111\xE3 s\u1EB5n s\xE0ng \u0111\u1EC3 kh\u1EDFi 
     this.clearRestartTimer(vmId);
     this.restartAttempts.set(vmId, 0);
     this.activeNetdevModes.delete(vmId);
+    this.cleanupQmpSocket(vmId);
+    screenStreamService.clearVm(vmId);
     vm.status = "stopping";
     this.emitVm(vm);
     const logcat = this.logcatProcesses.get(vmId);
@@ -2902,8 +3313,8 @@ CloudPhone c\u1EE7a b\u1EA1n \u0111\xE3 s\u1EB5n s\xE0ng \u0111\u1EC3 kh\u1EDFi 
     store.db.apkJobs = store.db.apkJobs.filter((j) => j.vmId !== vmId);
     try {
       const vmRoot = store.getVmRootDir(vmId);
-      if (fs5.existsSync(vmRoot)) {
-        fs5.rmSync(vmRoot, { recursive: true, force: true });
+      if (fs6.existsSync(vmRoot)) {
+        fs6.rmSync(vmRoot, { recursive: true, force: true });
       }
     } catch {
     }
@@ -3064,8 +3475,8 @@ CloudPhone c\u1EE7a b\u1EA1n \u0111\xE3 s\u1EB5n s\xE0ng \u0111\u1EC3 kh\u1EDFi 
   persistRootPolicy(vm) {
     try {
       const vmRoot = store.getVmRootDir(vm.id);
-      fs5.writeFileSync(
-        path5.join(vmRoot, "root-policy.json"),
+      fs6.writeFileSync(
+        path6.join(vmRoot, "root-policy.json"),
         JSON.stringify(vm.rootPolicy, null, 2),
         "utf8"
       );
@@ -3330,25 +3741,25 @@ var ProxyManager = class {
   }
   getAdminNetworkOverview() {
     const vms = store.db.vms.map((vm) => {
-      const net3 = this.ensureVmNetwork(vm);
+      const net4 = this.ensureVmNetwork(vm);
       return {
         vmId: vm.id,
         displayId: vm.displayId,
         name: vm.name,
         ownerUsername: vm.ownerUsername,
         status: vm.status,
-        networkStatus: net3.status,
-        currentIp: net3.currentIp ? `${net3.currentIp}${net3.currentPort ? `:${net3.currentPort}` : ""}` : null,
-        protocol: net3.currentProtocol,
-        country: net3.currentCountry,
-        provider: net3.currentProvider,
-        outboundIp: net3.outboundIp,
-        outboundVerified: net3.outboundVerified,
-        latencyMs: net3.latencyMs,
-        lastCheckedAt: net3.lastCheckedAt,
-        lastErrorCode: net3.lastErrorCode,
-        lastErrorDetail: net3.lastErrorDetail,
-        userKeptCurrent: net3.userKeptCurrent
+        networkStatus: net4.status,
+        currentIp: net4.currentIp ? `${net4.currentIp}${net4.currentPort ? `:${net4.currentPort}` : ""}` : null,
+        protocol: net4.currentProtocol,
+        country: net4.currentCountry,
+        provider: net4.currentProvider,
+        outboundIp: net4.outboundIp,
+        outboundVerified: net4.outboundVerified,
+        latencyMs: net4.latencyMs,
+        lastCheckedAt: net4.lastCheckedAt,
+        lastErrorCode: net4.lastErrorCode,
+        lastErrorDetail: net4.lastErrorDetail,
+        userKeptCurrent: net4.userKeptCurrent
       };
     });
     const errors = store.db.networkHistory.filter((h) => h.verificationResult === "failed" || h.errorCode).slice(0, 100);
@@ -3419,52 +3830,52 @@ var ProxyManager = class {
     return store.db.networkHistory.filter((h) => ownedVmIds.has(h.vmId));
   }
   getPendingWarning(vm) {
-    const net3 = this.ensureVmNetwork(vm);
-    if (!net3.enabled || !net3.currentIp || net3.status === "Online" || net3.status === "Unassigned" || net3.status === "Checking") {
+    const net4 = this.ensureVmNetwork(vm);
+    if (!net4.enabled || !net4.currentIp || net4.status === "Online" || net4.status === "Unassigned" || net4.status === "Checking") {
       return null;
     }
-    const statusMapped = net3.status === "Timeout" ? "Timeout" : net3.status === "Offline" ? "Offline" : "Error";
+    const statusMapped = net4.status === "Timeout" ? "Timeout" : net4.status === "Offline" ? "Offline" : "Error";
     return {
       vmId: vm.id,
       vmName: vm.name,
       vmDisplayId: vm.displayId,
-      currentIp: `${net3.currentIp}${net3.currentPort ? `:${net3.currentPort}` : ""}`,
+      currentIp: `${net4.currentIp}${net4.currentPort ? `:${net4.currentPort}` : ""}`,
       status: statusMapped,
-      errorCode: net3.lastErrorCode || "MS-NET-401",
-      detail: net3.lastErrorDetail || PROXY_FAILURE_META[net3.lastErrorCode || "MS-NET-401"].label,
-      detectedAt: net3.lastCheckedAt || (/* @__PURE__ */ new Date()).toISOString()
+      errorCode: net4.lastErrorCode || "MS-NET-401",
+      detail: net4.lastErrorDetail || PROXY_FAILURE_META[net4.lastErrorCode || "MS-NET-401"].label,
+      detectedAt: net4.lastCheckedAt || (/* @__PURE__ */ new Date()).toISOString()
     };
   }
   writeVmProxyFile(vm) {
     try {
       const vmRoot = store.getVmRootDir(vm.id);
-      if (!fs6.existsSync(vmRoot)) fs6.mkdirSync(vmRoot, { recursive: true });
-      const filePath = path6.join(vmRoot, "network-proxy.json");
-      const net3 = this.ensureVmNetwork(vm);
+      if (!fs7.existsSync(vmRoot)) fs7.mkdirSync(vmRoot, { recursive: true });
+      const filePath = path7.join(vmRoot, "network-proxy.json");
+      const net4 = this.ensureVmNetwork(vm);
       const payload = {
         vmId: vm.id,
         vmDisplayId: vm.displayId,
-        enabled: net3.enabled,
-        host: net3.currentIp,
-        port: net3.currentPort,
-        protocol: net3.currentProtocol,
+        enabled: net4.enabled,
+        host: net4.currentIp,
+        port: net4.currentPort,
+        protocol: net4.currentProtocol,
         fallbackToHostBlocked: true,
-        outboundVerified: net3.outboundVerified,
-        outboundIp: net3.outboundIp,
+        outboundVerified: net4.outboundVerified,
+        outboundIp: net4.outboundIp,
         updatedAt: (/* @__PURE__ */ new Date()).toISOString()
       };
-      fs6.writeFileSync(filePath, JSON.stringify(payload, null, 2), "utf8");
+      fs7.writeFileSync(filePath, JSON.stringify(payload, null, 2), "utf8");
       return filePath;
     } catch {
       return null;
     }
   }
   tryApplyAdbProxy(vm) {
-    const net3 = this.ensureVmNetwork(vm);
+    const net4 = this.ensureVmNetwork(vm);
     if (vm.status !== "running" || !vm.adbPort || !vm.pid) return;
     const adbBin = process.env.ADB_BIN || "adb";
-    const proxySpec = net3.enabled && net3.currentIp && net3.currentPort ? `${net3.currentIp}:${net3.currentPort}` : ":0";
-    execFile(
+    const proxySpec = net4.enabled && net4.currentIp && net4.currentPort ? `${net4.currentIp}:${net4.currentPort}` : ":0";
+    execFile2(
       adbBin,
       ["-s", `127.0.0.1:${vm.adbPort}`, "shell", "settings", "put", "global", "http_proxy", proxySpec],
       { timeout: 4e3 },
@@ -3489,8 +3900,8 @@ var ProxyManager = class {
   }
   async runPeriodicSweep() {
     for (const vm of store.db.vms) {
-      const net3 = this.ensureVmNetwork(vm);
-      if (!net3.enabled || !net3.currentIp || !net3.currentPort) continue;
+      const net4 = this.ensureVmNetwork(vm);
+      if (!net4.enabled || !net4.currentIp || !net4.currentPort) continue;
       try {
         await this.checkVmProxyNow(vm.id, { fromMonitor: true });
       } catch (err) {
@@ -3511,8 +3922,8 @@ var ProxyManager = class {
   async checkVmProxyNow(vmId, options = {}) {
     const vm = store.db.vms.find((v) => v.id === vmId);
     if (!vm) throw new Error("Kh\xF4ng t\xECm th\u1EA5y m\xE1y CloudPhone.");
-    const net3 = this.ensureVmNetwork(vm);
-    if (!net3.enabled || !net3.currentIp || !net3.currentPort) {
+    const net4 = this.ensureVmNetwork(vm);
+    if (!net4.enabled || !net4.currentIp || !net4.currentPort) {
       return { vm, probe: null, warning: null };
     }
     if (this.checkingVmIds.has(vmId)) {
@@ -3522,107 +3933,107 @@ var ProxyManager = class {
     try {
       const secret = store.db.proxySecretsByVm[vmId] || {};
       const record = {
-        id: net3.currentProxyId || `assigned-${vm.id}`,
-        ip: net3.currentIp,
-        port: net3.currentPort,
-        country: net3.currentCountry || "Kh\xF4ng r\xF5",
-        protocol: net3.currentProtocol || "http",
-        provider: net3.currentProvider || "Manual",
-        expiresAt: net3.expiresAt,
+        id: net4.currentProxyId || `assigned-${vm.id}`,
+        ip: net4.currentIp,
+        port: net4.currentPort,
+        country: net4.currentCountry || "Kh\xF4ng r\xF5",
+        protocol: net4.currentProtocol || "http",
+        provider: net4.currentProvider || "Manual",
+        expiresAt: net4.expiresAt,
         enabled: true,
         username: secret.username,
         password: secret.password,
-        createdAt: net3.lastCheckedAt || (/* @__PURE__ */ new Date()).toISOString(),
-        lastCheckedAt: net3.lastCheckedAt,
-        lastLatencyMs: net3.latencyMs,
+        createdAt: net4.lastCheckedAt || (/* @__PURE__ */ new Date()).toISOString(),
+        lastCheckedAt: net4.lastCheckedAt,
+        lastLatencyMs: net4.latencyMs,
         lastStatus: "checking",
-        lastErrorCode: net3.lastErrorCode,
-        lastErrorMessage: net3.lastErrorDetail
+        lastErrorCode: net4.lastErrorCode,
+        lastErrorMessage: net4.lastErrorDetail
       };
-      const prevStatus = net3.status;
-      net3.status = "Checking";
+      const prevStatus = net4.status;
+      net4.status = "Checking";
       vmManager.emitVm(vm);
       const probeRunner = options.probeFn || probeProxyReal;
       const probe = await probeRunner(record, {
         timeoutMs: 6e3,
-        latencyThresholdMs: net3.latencyThresholdMs || this.getDefaultLatencyThresholdMs()
+        latencyThresholdMs: net4.latencyThresholdMs || this.getDefaultLatencyThresholdMs()
       });
-      const evaluation = evaluateFailureConfirmation(probe, net3.consecutiveFailures, 2);
+      const evaluation = evaluateFailureConfirmation(probe, net4.consecutiveFailures, 2);
       const nowIso = (/* @__PURE__ */ new Date()).toISOString();
-      net3.lastCheckedAt = nowIso;
-      net3.latencyMs = probe.latencyMs;
-      net3.consecutiveFailures = evaluation.nextConsecutiveFailures;
+      net4.lastCheckedAt = nowIso;
+      net4.latencyMs = probe.latencyMs;
+      net4.consecutiveFailures = evaluation.nextConsecutiveFailures;
       if (probe.ok) {
-        net3.status = "Online";
-        net3.lastErrorCode = null;
-        net3.lastErrorDetail = null;
-        net3.outboundVerified = probe.outboundVerified;
-        net3.outboundIp = probe.outboundIp;
-        net3.internetMayBeBlocked = false;
-        net3.userKeptCurrent = false;
-        net3.keepCurrentReason = null;
+        net4.status = "Online";
+        net4.lastErrorCode = null;
+        net4.lastErrorDetail = null;
+        net4.outboundVerified = probe.outboundVerified;
+        net4.outboundIp = probe.outboundIp;
+        net4.internetMayBeBlocked = false;
+        net4.userKeptCurrent = false;
+        net4.keepCurrentReason = null;
         if (prevStatus !== "Online") {
           vmManager.appendLog(
             vm.id,
             "network",
             "info",
-            `[${vm.displayId}] Proxy ${net3.currentIp}:${net3.currentPort} ho\u1EA1t \u0111\u1ED9ng tr\u1EDF l\u1EA1i (${probe.latencyMs ?? "?"}ms, outbound=${probe.outboundIp}).`
+            `[${vm.displayId}] Proxy ${net4.currentIp}:${net4.currentPort} ho\u1EA1t \u0111\u1ED9ng tr\u1EDF l\u1EA1i (${probe.latencyMs ?? "?"}ms, outbound=${probe.outboundIp}).`
           );
         }
         vmManager.emitVm(vm);
         return { vm, probe, warning: null };
       }
-      net3.lastErrorCode = probe.errorCode || "MS-NET-401";
-      net3.lastErrorDetail = redactProxySecrets(probe.errorMessage || "Proxy kh\xF4ng ph\u1EA3n h\u1ED3i.");
-      net3.outboundVerified = false;
-      net3.outboundIp = null;
+      net4.lastErrorCode = probe.errorCode || "MS-NET-401";
+      net4.lastErrorDetail = redactProxySecrets(probe.errorMessage || "Proxy kh\xF4ng ph\u1EA3n h\u1ED3i.");
+      net4.outboundVerified = false;
+      net4.outboundIp = null;
       if (!evaluation.confirmedFailure) {
-        net3.status = prevStatus === "Online" ? "Online" : evaluation.displayStatus;
+        net4.status = prevStatus === "Online" ? "Online" : evaluation.displayStatus;
         vmManager.appendLog(
           vm.id,
           "network",
           "warn",
-          `[${vm.displayId}] C\u1EA3nh b\xE1o t\u1EA1m th\u1EDDi khi ki\u1EC3m tra proxy (${net3.lastErrorCode}). S\u1EBD x\xE1c minh l\u1EA1i \u0111\u1EC3 tr\xE1nh b\xE1o sai.`
+          `[${vm.displayId}] C\u1EA3nh b\xE1o t\u1EA1m th\u1EDDi khi ki\u1EC3m tra proxy (${net4.lastErrorCode}). S\u1EBD x\xE1c minh l\u1EA1i \u0111\u1EC3 tr\xE1nh b\xE1o sai.`
         );
         vmManager.emitVm(vm);
         return { vm, probe, warning: null };
       }
-      net3.status = evaluation.displayStatus;
-      net3.internetMayBeBlocked = true;
+      net4.status = evaluation.displayStatus;
+      net4.internetMayBeBlocked = true;
       const warning = this.getPendingWarning(vm);
       vmManager.appendLog(
         vm.id,
         "network",
         "error",
-        `[${vm.displayId}] [${net3.lastErrorCode}] Proxy ${net3.currentIp}:${net3.currentPort} l\u1ED7i (${net3.status}): ${net3.lastErrorDetail}. Ch\u1EDD ng\u01B0\u1EDDi d\xF9ng quy\u1EBFt \u0111\u1ECBnh \u0111\u1ED5i IP.`
+        `[${vm.displayId}] [${net4.lastErrorCode}] Proxy ${net4.currentIp}:${net4.currentPort} l\u1ED7i (${net4.status}): ${net4.lastErrorDetail}. Ch\u1EDD ng\u01B0\u1EDDi d\xF9ng quy\u1EBFt \u0111\u1ECBnh \u0111\u1ED5i IP.`
       );
       this.recordHistory({
         vmId: vm.id,
         vmDisplayId: vm.displayId,
         vmName: vm.name,
-        oldIp: `${net3.currentIp}:${net3.currentPort}`,
+        oldIp: `${net4.currentIp}:${net4.currentPort}`,
         newIp: null,
-        reason: `Ki\u1EC3m tra \u0111\u1ECBnh k\u1EF3 ph\xE1t hi\u1EC7n l\u1ED7i: ${net3.lastErrorDetail}`,
+        reason: `Ki\u1EC3m tra \u0111\u1ECBnh k\u1EF3 ph\xE1t hi\u1EC7n l\u1ED7i: ${net4.lastErrorDetail}`,
         actor: options.fromMonitor ? "H\u1EC7 th\u1ED1ng gi\xE1m s\xE1t" : "Ki\u1EC3m tra th\u1EE7 c\xF4ng",
         actorId: "system",
         action: "check_failed",
         verificationResult: "failed",
-        connectionStatus: net3.status,
-        errorCode: net3.lastErrorCode,
+        connectionStatus: net4.status,
+        errorCode: net4.lastErrorCode,
         latencyMs: probe.latencyMs
       });
-      const shouldAlert = !options.fromMonitor || shouldSendProxyAlert(net3.lastAlertSentAt, this.getAlertCooldownMs());
+      const shouldAlert = !options.fromMonitor || shouldSendProxyAlert(net4.lastAlertSentAt, this.getAlertCooldownMs());
       if (shouldAlert) {
-        net3.lastAlertSentAt = nowIso;
+        net4.lastAlertSentAt = nowIso;
         const msgLines = [
           "Moon Studio \u2014 Network Warning",
           "Xin ch\xE0o!",
           "IP Proxy m\xE0 CloudPhone c\u1EE7a b\u1EA1n \u0111ang s\u1EED d\u1EE5ng hi\u1EC7n kh\xF4ng th\u1EC3 k\u1EBFt n\u1ED1i ho\u1EB7c \u0111\xE3 ng\u1EEBng ho\u1EA1t \u0111\u1ED9ng.",
           `CloudPhone: ${vm.name}`,
           `Machine ID: ${vm.displayId}`,
-          `IP hi\u1EC7n t\u1EA1i: ${net3.currentIp}:${net3.currentPort}`,
-          `Tr\u1EA1ng th\xE1i: ${net3.status}`,
-          `Error Code: ${net3.lastErrorCode}`,
+          `IP hi\u1EC7n t\u1EA1i: ${net4.currentIp}:${net4.currentPort}`,
+          `Tr\u1EA1ng th\xE1i: ${net4.status}`,
+          `Error Code: ${net4.lastErrorCode}`,
           "B\u1EA1n c\xF3 mu\u1ED1n \u0111\u1ED5i sang m\u1ED9t IP Proxy kh\xE1c kh\xF4ng?"
         ].join("\n");
         const notif = store.pushNotification(
@@ -3661,7 +4072,7 @@ var ProxyManager = class {
   async discoverAndVerifyCandidates(vmId, options = {}) {
     const vm = store.db.vms.find((v) => v.id === vmId);
     if (!vm) throw new Error("Kh\xF4ng t\xECm th\u1EA5y m\xE1y CloudPhone.");
-    const net3 = this.ensureVmNetwork(vm);
+    const net4 = this.ensureVmNetwork(vm);
     const providerStatus = this.getProviderStatus();
     const cfg = store.db.proxyProviderConfig;
     const apiResult = await fetchFromProxyProviderApi({
@@ -3692,14 +4103,14 @@ var ProxyManager = class {
       };
     }
     const probeRunner = options.probeFn || probeProxyReal;
-    const threshold = net3.latencyThresholdMs || this.getDefaultLatencyThresholdMs();
+    const threshold = net4.latencyThresholdMs || this.getDefaultLatencyThresholdMs();
     const cache = /* @__PURE__ */ new Map();
     const results = [];
     for (const record of rawList.slice(0, 20)) {
       const compatible = isSupportedProxyProtocol(record.protocol) && isSafePublicHost(record.ip);
       if (!compatible) {
         results.push({
-          ...toPublicProxyIp(record, net3.currentProxyId),
+          ...toPublicProxyIp(record, net4.currentProxyId),
           compatible: false,
           status: "unavailable",
           errorMessage: "Giao th\u1EE9c ho\u1EB7c \u0111\u1ECBa ch\u1EC9 kh\xF4ng t\u01B0\u01A1ng th\xEDch."
@@ -3717,7 +4128,7 @@ var ProxyManager = class {
         cachedAtMs: Date.now(),
         verifiedOk: probe.ok
       });
-      results.push(toPublicProxyIp(record, net3.currentProxyId));
+      results.push(toPublicProxyIp(record, net4.currentProxyId));
     }
     this.verifiedCandidatesByVm.set(vmId, cache);
     const availableCount = results.filter((c) => c.compatible && c.status === "online").length;
@@ -3742,8 +4153,8 @@ var ProxyManager = class {
   async applyProxySwitch(vmId, candidateId, actor, reason, options = {}) {
     const vm = store.db.vms.find((v) => v.id === vmId);
     if (!vm) throw new Error("Kh\xF4ng t\xECm th\u1EA5y m\xE1y CloudPhone.");
-    const net3 = this.ensureVmNetwork(vm);
-    const oldIp = net3.currentIp ? `${net3.currentIp}${net3.currentPort ? `:${net3.currentPort}` : ""}` : null;
+    const net4 = this.ensureVmNetwork(vm);
+    const oldIp = net4.currentIp ? `${net4.currentIp}${net4.currentPort ? `:${net4.currentPort}` : ""}` : null;
     const vmCache = this.verifiedCandidatesByVm.get(vmId);
     const cached = vmCache?.get(candidateId);
     if (!cached || Date.now() - cached.cachedAtMs > CANDIDATE_TTL_MS) {
@@ -3758,7 +4169,7 @@ var ProxyManager = class {
         actorId: actor.id,
         action: "switch",
         verificationResult: "failed",
-        connectionStatus: net3.status,
+        connectionStatus: net4.status,
         errorCode: "MS-NET-408",
         latencyMs: null
       });
@@ -3782,7 +4193,7 @@ var ProxyManager = class {
         actorId: actor.id,
         action: "switch",
         verificationResult: "failed",
-        connectionStatus: net3.status,
+        connectionStatus: net4.status,
         errorCode: cached.record.lastErrorCode || "MS-NET-402",
         latencyMs: cached.record.lastLatencyMs
       });
@@ -3797,7 +4208,7 @@ var ProxyManager = class {
     const probeRunner = options.probeFn || probeProxyReal;
     const verify = await probeRunner(cached.record, {
       timeoutMs: 7e3,
-      latencyThresholdMs: net3.latencyThresholdMs || this.getDefaultLatencyThresholdMs()
+      latencyThresholdMs: net4.latencyThresholdMs || this.getDefaultLatencyThresholdMs()
     });
     if (!verify.ok || !verify.outboundVerified) {
       const code = verify.errorCode || "MS-NET-408";
@@ -3813,7 +4224,7 @@ var ProxyManager = class {
         actorId: actor.id,
         action: "switch",
         verificationResult: "failed",
-        connectionStatus: net3.status,
+        connectionStatus: net4.status,
         errorCode: code,
         latencyMs: verify.latencyMs
       });
@@ -3826,26 +4237,26 @@ var ProxyManager = class {
       };
     }
     const nextIpLabel = `${cached.record.ip}:${cached.record.port}`;
-    net3.enabled = true;
-    net3.currentProxyId = cached.record.id;
-    net3.currentIp = cached.record.ip;
-    net3.currentPort = cached.record.port;
-    net3.currentProtocol = cached.record.protocol;
-    net3.currentCountry = cached.record.country;
-    net3.currentProvider = cached.record.provider;
-    net3.expiresAt = cached.record.expiresAt;
-    net3.status = "Online";
-    net3.latencyMs = verify.latencyMs;
-    net3.lastCheckedAt = (/* @__PURE__ */ new Date()).toISOString();
-    net3.lastErrorCode = null;
-    net3.lastErrorDetail = null;
-    net3.consecutiveFailures = 0;
-    net3.userKeptCurrent = false;
-    net3.keepCurrentReason = null;
-    net3.outboundVerified = true;
-    net3.outboundIp = verify.outboundIp;
-    net3.lastAlertSentAt = null;
-    net3.internetMayBeBlocked = false;
+    net4.enabled = true;
+    net4.currentProxyId = cached.record.id;
+    net4.currentIp = cached.record.ip;
+    net4.currentPort = cached.record.port;
+    net4.currentProtocol = cached.record.protocol;
+    net4.currentCountry = cached.record.country;
+    net4.currentProvider = cached.record.provider;
+    net4.expiresAt = cached.record.expiresAt;
+    net4.status = "Online";
+    net4.latencyMs = verify.latencyMs;
+    net4.lastCheckedAt = (/* @__PURE__ */ new Date()).toISOString();
+    net4.lastErrorCode = null;
+    net4.lastErrorDetail = null;
+    net4.consecutiveFailures = 0;
+    net4.userKeptCurrent = false;
+    net4.keepCurrentReason = null;
+    net4.outboundVerified = true;
+    net4.outboundIp = verify.outboundIp;
+    net4.lastAlertSentAt = null;
+    net4.internetMayBeBlocked = false;
     if (cached.record.username || cached.record.password) {
       store.db.proxySecretsByVm[vm.id] = {
         username: cached.record.username,
@@ -3854,7 +4265,7 @@ var ProxyManager = class {
     } else {
       delete store.db.proxySecretsByVm[vm.id];
     }
-    net3.appliedConfigPath = this.writeVmProxyFile(vm);
+    net4.appliedConfigPath = this.writeVmProxyFile(vm);
     this.tryApplyAdbProxy(vm);
     const history = this.recordHistory({
       vmId: vm.id,
@@ -3898,8 +4309,8 @@ var ProxyManager = class {
     if (!isSupportedProxyProtocol(input.protocol)) {
       throw new Error("Giao th\u1EE9c proxy ch\u1EC9 h\u1ED7 tr\u1EE3 http, https ho\u1EB7c socks5.");
     }
-    const net3 = this.ensureVmNetwork(vm);
-    const threshold = input.latencyThresholdMs ? Math.max(100, Math.min(15e3, Math.round(input.latencyThresholdMs))) : net3.latencyThresholdMs || this.getDefaultLatencyThresholdMs();
+    const net4 = this.ensureVmNetwork(vm);
+    const threshold = input.latencyThresholdMs ? Math.max(100, Math.min(15e3, Math.round(input.latencyThresholdMs))) : net4.latencyThresholdMs || this.getDefaultLatencyThresholdMs();
     const record = {
       id: `manual-${crypto5.randomUUID().slice(0, 8)}`,
       ip,
@@ -3920,7 +4331,7 @@ var ProxyManager = class {
     };
     const probeRunner = options.probeFn || probeProxyReal;
     const probe = await probeRunner(record, { timeoutMs: 7e3, latencyThresholdMs: threshold });
-    const oldIp = net3.currentIp ? `${net3.currentIp}${net3.currentPort ? `:${net3.currentPort}` : ""}` : null;
+    const oldIp = net4.currentIp ? `${net4.currentIp}${net4.currentPort ? `:${net4.currentPort}` : ""}` : null;
     if (!probe.ok) {
       this.recordHistory({
         vmId: vm.id,
@@ -3945,33 +4356,33 @@ var ProxyManager = class {
         probe
       };
     }
-    net3.enabled = true;
-    net3.currentProxyId = record.id;
-    net3.currentIp = ip;
-    net3.currentPort = port;
-    net3.currentProtocol = input.protocol;
-    net3.currentCountry = record.country;
-    net3.currentProvider = record.provider;
-    net3.expiresAt = record.expiresAt;
-    net3.latencyThresholdMs = threshold;
-    net3.status = "Online";
-    net3.latencyMs = probe.latencyMs;
-    net3.lastCheckedAt = (/* @__PURE__ */ new Date()).toISOString();
-    net3.lastErrorCode = null;
-    net3.lastErrorDetail = null;
-    net3.consecutiveFailures = 0;
-    net3.userKeptCurrent = false;
-    net3.keepCurrentReason = null;
-    net3.outboundVerified = probe.outboundVerified;
-    net3.outboundIp = probe.outboundIp;
-    net3.lastAlertSentAt = null;
-    net3.internetMayBeBlocked = false;
+    net4.enabled = true;
+    net4.currentProxyId = record.id;
+    net4.currentIp = ip;
+    net4.currentPort = port;
+    net4.currentProtocol = input.protocol;
+    net4.currentCountry = record.country;
+    net4.currentProvider = record.provider;
+    net4.expiresAt = record.expiresAt;
+    net4.latencyThresholdMs = threshold;
+    net4.status = "Online";
+    net4.latencyMs = probe.latencyMs;
+    net4.lastCheckedAt = (/* @__PURE__ */ new Date()).toISOString();
+    net4.lastErrorCode = null;
+    net4.lastErrorDetail = null;
+    net4.consecutiveFailures = 0;
+    net4.userKeptCurrent = false;
+    net4.keepCurrentReason = null;
+    net4.outboundVerified = probe.outboundVerified;
+    net4.outboundIp = probe.outboundIp;
+    net4.lastAlertSentAt = null;
+    net4.internetMayBeBlocked = false;
     if (record.username || record.password) {
       store.db.proxySecretsByVm[vm.id] = { username: record.username, password: record.password };
     } else {
       delete store.db.proxySecretsByVm[vm.id];
     }
-    net3.appliedConfigPath = this.writeVmProxyFile(vm);
+    net4.appliedConfigPath = this.writeVmProxyFile(vm);
     this.tryApplyAdbProxy(vm);
     this.recordHistory({
       vmId: vm.id,
@@ -4005,26 +4416,26 @@ var ProxyManager = class {
   keepCurrentProxy(vmId, actor, note) {
     const vm = store.db.vms.find((v) => v.id === vmId);
     if (!vm) throw new Error("Kh\xF4ng t\xECm th\u1EA5y m\xE1y CloudPhone.");
-    const net3 = this.ensureVmNetwork(vm);
-    net3.userKeptCurrent = true;
-    net3.keepCurrentReason = note?.trim() || "Ng\u01B0\u1EDDi d\xF9ng ch\u1ECDn gi\u1EEF nguy\xEAn IP hi\u1EC7n t\u1EA1i.";
-    const isDead = net3.status === "Offline" || net3.status === "Error" || net3.status === "Timeout";
-    net3.internetMayBeBlocked = isDead;
-    const currentLabel = net3.currentIp ? `${net3.currentIp}${net3.currentPort ? `:${net3.currentPort}` : ""}` : null;
+    const net4 = this.ensureVmNetwork(vm);
+    net4.userKeptCurrent = true;
+    net4.keepCurrentReason = note?.trim() || "Ng\u01B0\u1EDDi d\xF9ng ch\u1ECDn gi\u1EEF nguy\xEAn IP hi\u1EC7n t\u1EA1i.";
+    const isDead = net4.status === "Offline" || net4.status === "Error" || net4.status === "Timeout";
+    net4.internetMayBeBlocked = isDead;
+    const currentLabel = net4.currentIp ? `${net4.currentIp}${net4.currentPort ? `:${net4.currentPort}` : ""}` : null;
     const history = this.recordHistory({
       vmId: vm.id,
       vmDisplayId: vm.displayId,
       vmName: vm.name,
       oldIp: currentLabel,
       newIp: currentLabel,
-      reason: net3.keepCurrentReason,
+      reason: net4.keepCurrentReason,
       actor: actor.username,
       actorId: actor.id,
       action: "keep",
       verificationResult: "kept",
-      connectionStatus: net3.status,
-      errorCode: net3.lastErrorCode,
-      latencyMs: net3.latencyMs
+      connectionStatus: net4.status,
+      errorCode: net4.lastErrorCode,
+      latencyMs: net4.latencyMs
     });
     vmManager.appendLog(
       vm.id,
@@ -4039,9 +4450,9 @@ var ProxyManager = class {
   disconnectProxy(vmId, actor) {
     const vm = store.db.vms.find((v) => v.id === vmId);
     if (!vm) throw new Error("Kh\xF4ng t\xECm th\u1EA5y m\xE1y CloudPhone.");
-    const net3 = this.ensureVmNetwork(vm);
-    const oldIp = net3.currentIp ? `${net3.currentIp}${net3.currentPort ? `:${net3.currentPort}` : ""}` : null;
-    const threshold = net3.latencyThresholdMs;
+    const net4 = this.ensureVmNetwork(vm);
+    const oldIp = net4.currentIp ? `${net4.currentIp}${net4.currentPort ? `:${net4.currentPort}` : ""}` : null;
+    const threshold = net4.latencyThresholdMs;
     vm.network = { ...defaultVmNetworkConfig(), latencyThresholdMs: threshold };
     delete store.db.proxySecretsByVm[vm.id];
     vm.network.appliedConfigPath = this.writeVmProxyFile(vm);
@@ -4069,8 +4480,8 @@ var ProxyManager = class {
   updateThreshold(vmId, latencyThresholdMs) {
     const vm = store.db.vms.find((v) => v.id === vmId);
     if (!vm) throw new Error("Kh\xF4ng t\xECm th\u1EA5y m\xE1y CloudPhone.");
-    const net3 = this.ensureVmNetwork(vm);
-    net3.latencyThresholdMs = Math.max(100, Math.min(15e3, Math.round(latencyThresholdMs)));
+    const net4 = this.ensureVmNetwork(vm);
+    net4.latencyThresholdMs = Math.max(100, Math.min(15e3, Math.round(latencyThresholdMs)));
     vmManager.emitVm(vm);
     store.saveNow();
     return vm;
@@ -4127,14 +4538,14 @@ var ProxyManager = class {
 var proxyManager = new ProxyManager();
 
 // server/qemuInstaller.ts
-import { execFile as execFile2 } from "node:child_process";
+import { execFile as execFile3 } from "node:child_process";
 import crypto6 from "node:crypto";
-import fs7 from "node:fs";
-import os2 from "node:os";
-import path7 from "node:path";
+import fs8 from "node:fs";
+import os3 from "node:os";
+import path8 from "node:path";
 var MAX_SETUP_LOGS = 200;
-var STATE_FILE = path7.join(RUNTIME_DIR, "runtime-state.json");
-var RUNTIME_BIN_DIR = path7.join(RUNTIME_DIR, "bin");
+var STATE_FILE = path8.join(RUNTIME_DIR, "runtime-state.json");
+var RUNTIME_BIN_DIR = path8.join(RUNTIME_DIR, "bin");
 var ORDERED_SETUP_STEP_DEFS = [
   { id: "checking_environment", label: "Checking Environment" },
   { id: "checking_docker", label: "Checking Docker" },
@@ -4206,7 +4617,7 @@ var DEFAULT_STATIC_QEMU_RELEASES = {
     }
   ]
 };
-function resolveDefaultStaticQemuSource(platform = os2.platform(), arch = os2.arch()) {
+function resolveDefaultStaticQemuSource(platform = os3.platform(), arch = os3.arch()) {
   const key = `${platform}-${arch}`;
   return DEFAULT_STATIC_QEMU_RELEASES[key] || null;
 }
@@ -4222,7 +4633,7 @@ function isSafeDownloadUrl(rawUrl) {
 async function computeFileSha256(filePath) {
   return new Promise((resolve, reject) => {
     const hash = crypto6.createHash("sha256");
-    const stream = fs7.createReadStream(filePath);
+    const stream = fs8.createReadStream(filePath);
     stream.on("data", (chunk) => hash.update(chunk));
     stream.on("end", () => resolve(hash.digest("hex").toLowerCase()));
     stream.on("error", reject);
@@ -4246,7 +4657,7 @@ async function verifySha256IfProvided(filePath, expectedSha256) {
 }
 var OFFICIAL_ANDROID_SYS_IMG_MANIFEST_URL = "https://dl.google.com/android/repository/sys-img/android/sys-img2-3.xml";
 var OFFICIAL_ANDROID_SYS_IMG_BASE_URL = "https://dl.google.com/android/repository/sys-img/android/";
-function parseOfficialAndroid15Manifest(xml, baseUrl = OFFICIAL_ANDROID_SYS_IMG_BASE_URL, preferredAbi = os2.arch() === "arm64" ? "arm64-v8a" : "x86_64") {
+function parseOfficialAndroid15Manifest(xml, baseUrl = OFFICIAL_ANDROID_SYS_IMG_BASE_URL, preferredAbi = os3.arch() === "arm64" ? "arm64-v8a" : "x86_64") {
   if (!xml || !isSafeDownloadUrl(baseUrl)) return null;
   const blockRegex = /<remotePackage\s+path="system-images;android-35;default;([^"]+)"[^>]*>([\s\S]*?)<\/remotePackage>/gi;
   let match;
@@ -4279,7 +4690,7 @@ function parseOfficialAndroid15Manifest(xml, baseUrl = OFFICIAL_ANDROID_SYS_IMG_
 async function computeFileSha1(filePath) {
   return new Promise((resolve, reject) => {
     const hash = crypto6.createHash("sha1");
-    const stream = fs7.createReadStream(filePath);
+    const stream = fs8.createReadStream(filePath);
     stream.on("data", (chunk) => hash.update(chunk));
     stream.on("end", () => resolve(hash.digest("hex").toLowerCase()));
     stream.on("error", reject);
@@ -4303,7 +4714,7 @@ async function verifySha1IfProvided(filePath, expectedSha1) {
 }
 function runExec(cmd, args, timeoutMs = 15e3) {
   return new Promise((resolve) => {
-    execFile2(
+    execFile3(
       cmd,
       args,
       { shell: false, timeout: timeoutMs, maxBuffer: 2 * 1024 * 1024 },
@@ -4320,7 +4731,7 @@ function runExec(cmd, args, timeoutMs = 15e3) {
   });
 }
 async function detectPackageManager() {
-  const platform = os2.platform();
+  const platform = os3.platform();
   if (platform === "darwin") {
     const res = await runExec("which", ["brew"], 3e3);
     return {
@@ -4377,14 +4788,14 @@ async function detectPackageManager() {
 }
 async function detectDiskFreeMb(dirPath) {
   try {
-    if (!fs7.existsSync(dirPath)) fs7.mkdirSync(dirPath, { recursive: true });
-    if (typeof fs7.statfsSync === "function") {
-      const stat = fs7.statfsSync(dirPath);
+    if (!fs8.existsSync(dirPath)) fs8.mkdirSync(dirPath, { recursive: true });
+    if (typeof fs8.statfsSync === "function") {
+      const stat = fs8.statfsSync(dirPath);
       return Math.floor(Number(stat.bavail) * Number(stat.bsize) / (1024 * 1024));
     }
   } catch {
   }
-  if (os2.platform() !== "win32") {
+  if (os3.platform() !== "win32") {
     const df = await runExec("df", ["-Pm", dirPath], 3e3);
     if (df.ok) {
       const lines = df.stdout.split(/\r?\n/);
@@ -4397,13 +4808,13 @@ async function detectDiskFreeMb(dirPath) {
 }
 async function hasInstallPrivileges() {
   if (typeof process.getuid === "function" && process.getuid() === 0) return true;
-  if (os2.platform() === "darwin") return true;
+  if (os3.platform() === "darwin") return true;
   const sudoCheck = await runExec("sudo", ["-n", "true"], 2500);
   return sudoCheck.ok;
 }
 function ensureRuntimeDirs() {
   for (const dir of [IMAGES_DIR, RUNTIME_DIR, RUNTIME_BIN_DIR]) {
-    if (!fs7.existsSync(dir)) fs7.mkdirSync(dir, { recursive: true });
+    if (!fs8.existsSync(dir)) fs8.mkdirSync(dir, { recursive: true });
   }
 }
 var DOCKER_GUIDANCE = "\u0110\u1EC3 ch\u1EA1y m\xE1y \u1EA3o Android 15 th\u1EADt m\xE0 kh\xF4ng c\u1EA7n c\u1EA5u h\xECnh th\u1EE7 c\xF4ng, h\xE3y tri\u1EC3n khai b\u1EB1ng Docker (Dockerfile \u0111\xE3 c\xE0i s\u1EB5n QEMU TCG & ADB b\xEAn trong container): docker compose up -d --build";
@@ -4439,8 +4850,8 @@ var QemuInstaller = class {
     this.state = {
       phase: "Idle",
       running: false,
-      os: os2.platform(),
-      arch: os2.arch(),
+      os: os3.platform(),
+      arch: os3.arch(),
       packageManager: null,
       dockerAvailable: false,
       dockerRunning: false,
@@ -4484,8 +4895,8 @@ var QemuInstaller = class {
   }
   loadPersistedMeta() {
     try {
-      if (!fs7.existsSync(STATE_FILE)) return null;
-      return JSON.parse(fs7.readFileSync(STATE_FILE, "utf8"));
+      if (!fs8.existsSync(STATE_FILE)) return null;
+      return JSON.parse(fs8.readFileSync(STATE_FILE, "utf8"));
     } catch {
       return null;
     }
@@ -4502,8 +4913,8 @@ var QemuInstaller = class {
         ...extra
       };
       const tmp = `${STATE_FILE}.${process.pid}.tmp`;
-      fs7.writeFileSync(tmp, JSON.stringify(next, null, 2), "utf8");
-      fs7.renameSync(tmp, STATE_FILE);
+      fs8.writeFileSync(tmp, JSON.stringify(next, null, 2), "utf8");
+      fs8.renameSync(tmp, STATE_FILE);
     } catch {
     }
   }
@@ -4548,7 +4959,7 @@ var QemuInstaller = class {
     if (opts.qemuInstalled && opts.imageFound) return "already-installed";
     if (opts.pm && opts.hasPrivileges) return "system-package-manager";
     if (opts.qemuBinaryUrl && isSafeDownloadUrl(opts.qemuBinaryUrl)) return "user-space-binary";
-    if (resolveDefaultStaticQemuSource(os2.platform(), os2.arch())) return "user-space-binary";
+    if (resolveDefaultStaticQemuSource(os3.platform(), os3.arch())) return "user-space-binary";
     if (opts.qemuInstalled) return "already-installed";
     return "unsupported";
   }
@@ -4659,8 +5070,8 @@ var QemuInstaller = class {
     ensureRuntimeDirs();
     let existingBytes = 0;
     try {
-      if (fs7.existsSync(partPath)) {
-        existingBytes = fs7.statSync(partPath).size;
+      if (fs8.existsSync(partPath)) {
+        existingBytes = fs8.statSync(partPath).size;
       }
     } catch {
       existingBytes = 0;
@@ -4703,7 +5114,7 @@ var QemuInstaller = class {
           this.state.bytesDownloaded,
           this.state.totalBytes
         );
-        const outStream = fs7.createWriteStream(partPath, { flags: isResumed ? "a" : "w" });
+        const outStream = fs8.createWriteStream(partPath, { flags: isResumed ? "a" : "w" });
         const reader = resp.body?.getReader();
         if (!reader) {
           outStream.close();
@@ -4738,10 +5149,10 @@ var QemuInstaller = class {
       }
       const verify = await verifySha256IfProvided(partPath, expectedSha256);
       if (!verify.ok) {
-        fs7.rmSync(partPath, { force: true });
+        fs8.rmSync(partPath, { force: true });
         return { ok: false, error: verify.error };
       }
-      fs7.renameSync(partPath, destPath);
+      fs8.renameSync(partPath, destPath);
       this.pushLog("info", `Ho\xE0n t\u1EA5t t\u1EA3i & x\xE1c minh ${componentLabel} (SHA-256: ${verify.actual.slice(0, 12)}...).`);
       return { ok: true, sha256: verify.actual };
     } catch (err) {
@@ -4771,13 +5182,13 @@ var QemuInstaller = class {
         ["-fsSL", "--retry", "3", "--retry-delay", "2", "-C", "-", "-o", partPath, url],
         5 * 60 * 1e3
       );
-      if (curlRes.ok && fs7.existsSync(partPath)) {
+      if (curlRes.ok && fs8.existsSync(partPath)) {
         const verify = await verifySha256IfProvided(partPath, expectedSha256);
         if (!verify.ok) {
-          fs7.rmSync(partPath, { force: true });
+          fs8.rmSync(partPath, { force: true });
           return { ok: false, error: verify.error };
         }
-        fs7.renameSync(partPath, destPath);
+        fs8.renameSync(partPath, destPath);
         this.pushLog("info", `curl t\u1EA3i & x\xE1c minh th\xE0nh c\xF4ng ${componentLabel} (SHA-256: ${verify.actual.slice(0, 12)}...).`);
         return { ok: true, sha256: verify.actual };
       }
@@ -4896,7 +5307,7 @@ var QemuInstaller = class {
         this.setStep("downloading_qemu", "skipped", `Handled by ${pmInfo.pm}`);
         this.setStep("installing_qemu", "running", `Installing QEMU via ${pmInfo.pm}`);
         this.setPhase("Installing QEMU", pmInfo.pm);
-        const useSudo = typeof process.getuid === "function" && process.getuid() !== 0 && os2.platform() !== "darwin";
+        const useSudo = typeof process.getuid === "function" && process.getuid() !== 0 && os3.platform() !== "darwin";
         if (pmInfo.pm === "apt-get") {
           const updateCmd = useSudo ? "sudo" : "apt-get";
           const updateArgs = useSudo ? ["-n", "apt-get", "update"] : ["update"];
@@ -4931,7 +5342,7 @@ var QemuInstaller = class {
         this.setStep("downloading_qemu", "running", "Downloading QEMU package on server");
         this.setPhase("Downloading QEMU", "QEMU runtime archive");
         const archiveExt = qemuBinaryUrl.endsWith(".zip") ? ".zip" : qemuBinaryUrl.endsWith(".tar.xz") ? ".tar.xz" : qemuBinaryUrl.endsWith(".tar.gz") || qemuBinaryUrl.endsWith(".tgz") ? ".tar.gz" : ".bin";
-        const destArchive = path7.join(RUNTIME_DIR, `qemu-package${archiveExt}`);
+        const destArchive = path8.join(RUNTIME_DIR, `qemu-package${archiveExt}`);
         const dl = await this.downloadFileWithProgress(
           qemuBinaryUrl,
           destArchive,
@@ -4972,14 +5383,14 @@ var QemuInstaller = class {
             return;
           }
         } else {
-          const targetBin = path7.join(RUNTIME_BIN_DIR, "qemu-system-x86_64");
-          fs7.renameSync(destArchive, targetBin);
-          fs7.chmodSync(targetBin, 493);
+          const targetBin = path8.join(RUNTIME_BIN_DIR, "qemu-system-x86_64");
+          fs8.renameSync(destArchive, targetBin);
+          fs8.chmodSync(targetBin, 493);
         }
-        for (const entry of fs7.readdirSync(RUNTIME_BIN_DIR)) {
+        for (const entry of fs8.readdirSync(RUNTIME_BIN_DIR)) {
           if (/qemu|adb/i.test(entry)) {
             try {
-              fs7.chmodSync(path7.join(RUNTIME_BIN_DIR, entry), 493);
+              fs8.chmodSync(path8.join(RUNTIME_BIN_DIR, entry), 493);
             } catch {
             }
           }
@@ -4994,7 +5405,7 @@ var QemuInstaller = class {
         this.pushLog("info", "Kh\xF4ng c\xF3 root/sudo \u2014 t\u1EF1 \u0111\u1ED9ng d\xF9ng curl t\u1EA3i b\u1EA3n QEMU static ch\xEDnh th\u1EE9c v\xE0o th\u01B0 m\u1EE5c runtime user-space.");
         const downloadedArchives = [];
         for (const asset of assets) {
-          const archivePath = path7.join(RUNTIME_DIR, `${asset.label}.tar.gz`);
+          const archivePath = path8.join(RUNTIME_DIR, `${asset.label}.tar.gz`);
           const dl = await this.downloadWithCurlOrFetch(asset.url, archivePath, asset.label, asset.sha256);
           if (!dl.ok) {
             this.state.lastError = dl.error || `T\u1EA3i ${asset.label} b\u1EB1ng curl th\u1EA5t b\u1EA1i.`;
@@ -5012,7 +5423,7 @@ var QemuInstaller = class {
         this.setPhase("Installing QEMU", "Extracting QEMU (user-space)");
         for (const { asset, file } of downloadedArchives) {
           const targetDir = asset.extractInto === "bin" ? RUNTIME_BIN_DIR : RUNTIME_DIR;
-          fs7.mkdirSync(targetDir, { recursive: true });
+          fs8.mkdirSync(targetDir, { recursive: true });
           const ex = await runExec("tar", ["-xzf", file, "-C", targetDir], 12e4);
           if (!ex.ok) {
             this.state.lastError = `Gi\u1EA3i n\xE9n ${asset.label} th\u1EA5t b\u1EA1i.`;
@@ -5023,13 +5434,13 @@ var QemuInstaller = class {
             this.setPhase("Installation Failed");
             return;
           }
-          fs7.rmSync(file, { force: true });
+          fs8.rmSync(file, { force: true });
         }
-        if (fs7.existsSync(RUNTIME_BIN_DIR)) {
-          for (const entry of fs7.readdirSync(RUNTIME_BIN_DIR)) {
+        if (fs8.existsSync(RUNTIME_BIN_DIR)) {
+          for (const entry of fs8.readdirSync(RUNTIME_BIN_DIR)) {
             if (/qemu|adb/i.test(entry)) {
               try {
-                fs7.chmodSync(path7.join(RUNTIME_BIN_DIR, entry), 493);
+                fs8.chmodSync(path8.join(RUNTIME_BIN_DIR, entry), 493);
               } catch {
               }
             }
@@ -5087,12 +5498,12 @@ var QemuInstaller = class {
       if (validImages.length > 0) {
         this.state.imageFound = true;
         this.state.imageIntegrityOk = true;
-        this.setStep("downloading_android_image", "skipped", `Found ${path7.basename(validImages[0])}`);
-        this.pushLog("info", `\u0110\xE3 c\xF3 Android 15 Image h\u1EE3p l\u1EC7: ${path7.basename(validImages[0])}`);
+        this.setStep("downloading_android_image", "skipped", `Found ${path8.basename(validImages[0])}`);
+        this.pushLog("info", `\u0110\xE3 c\xF3 Android 15 Image h\u1EE3p l\u1EC7: ${path8.basename(validImages[0])}`);
       } else if (imageUrl) {
         this.setStep("downloading_android_image", "running", "Downloading Android 15 image on server");
         this.setPhase("Downloading Android Image", "android-15-aosp.img");
-        const targetFile = path7.join(IMAGES_DIR, "android-15-aosp.img");
+        const targetFile = path8.join(IMAGES_DIR, "android-15-aosp.img");
         const dl = await this.downloadFileWithProgress(
           imageUrl,
           targetFile,
@@ -5108,7 +5519,7 @@ var QemuInstaller = class {
           return;
         }
         if (!isLikelyValidDiskImageFile(targetFile)) {
-          fs7.rmSync(targetFile, { force: true });
+          fs8.rmSync(targetFile, { force: true });
           this.state.lastError = "T\u1EC7p Android 15 Image v\u1EEBa t\u1EA3i kh\xF4ng h\u1EE3p l\u1EC7.";
           this.state.adminDetails = this.state.lastError;
           this.setStep("downloading_android_image", "failed", "Downloaded image failed validation");
@@ -5145,7 +5556,7 @@ var QemuInstaller = class {
             "info",
             `\u0110\xE3 x\xE1c \u0111\u1ECBnh ngu\u1ED3n ch\xEDnh th\u1EE9c: ${asset.displayName} (${(asset.sizeBytes / (1024 * 1024)).toFixed(1)} MB, SHA-1: ${asset.sha1.slice(0, 12)}...).`
           );
-          const zipPath = path7.join(IMAGES_DIR, `android-35-${asset.abi}.zip`);
+          const zipPath = path8.join(IMAGES_DIR, `android-35-${asset.abi}.zip`);
           this.setStep(
             "downloading_android_image",
             "running",
@@ -5157,22 +5568,22 @@ var QemuInstaller = class {
           }
           const sha1Check = await verifySha1IfProvided(zipPath, asset.sha1);
           if (!sha1Check.ok) {
-            fs7.rmSync(zipPath, { force: true });
+            fs8.rmSync(zipPath, { force: true });
             throw new Error(sha1Check.error || "X\xE1c minh SHA-1 th\u1EA5t b\u1EA1i.");
           }
           this.pushLog("info", `X\xE1c minh SHA-1 th\xE0nh c\xF4ng (${sha1Check.actual.slice(0, 12)}...). \u0110ang gi\u1EA3i n\xE9n...`);
-          const extractDir = path7.join(IMAGES_DIR, `android-35-${asset.abi}`);
-          fs7.mkdirSync(extractDir, { recursive: true });
+          const extractDir = path8.join(IMAGES_DIR, `android-35-${asset.abi}`);
+          fs8.mkdirSync(extractDir, { recursive: true });
           const ex = await runExec("unzip", ["-o", zipPath, "-d", extractDir], 10 * 60 * 1e3);
           if (!ex.ok) {
             throw new Error(`Gi\u1EA3i n\xE9n Android 15 image th\u1EA5t b\u1EA1i: ${ex.stderr || `exit=${ex.code}`}`);
           }
-          const candidateSys = path7.join(extractDir, asset.abi, "system.img");
-          const targetSys = path7.join(IMAGES_DIR, "android-15-system.img");
-          if (fs7.existsSync(candidateSys)) {
-            fs7.copyFileSync(candidateSys, targetSys);
+          const candidateSys = path8.join(extractDir, asset.abi, "system.img");
+          const targetSys = path8.join(IMAGES_DIR, "android-15-system.img");
+          if (fs8.existsSync(candidateSys)) {
+            fs8.copyFileSync(candidateSys, targetSys);
           }
-          fs7.rmSync(zipPath, { force: true });
+          fs8.rmSync(zipPath, { force: true });
           const postCaps = probeHostCapabilities();
           const postImages = postCaps.androidImagesFound.filter(isLikelyValidDiskImageFile);
           if (postImages.length === 0) {
@@ -5180,7 +5591,7 @@ var QemuInstaller = class {
           }
           this.state.imageFound = true;
           this.state.imageIntegrityOk = true;
-          this.setStep("downloading_android_image", "completed", `Verified ${path7.basename(postImages[0])}`);
+          this.setStep("downloading_android_image", "completed", `Verified ${path8.basename(postImages[0])}`);
           this.savePersistedMeta({ imageSha256: dl.sha256 || null });
         } catch (err) {
           this.state.lastError = err instanceof Error ? err.message : "T\u1EA3i Android 15 image ch\xEDnh th\u1EE9c th\u1EA5t b\u1EA1i.";
@@ -5201,7 +5612,7 @@ var QemuInstaller = class {
       }
       this.setStep("configuring_runtime", "running", "Writing runtime profile");
       this.setPhase("Configuring Runtime", "qemu-runtime.json");
-      const cfgPath = path7.join(RUNTIME_DIR, "qemu-runtime.json");
+      const cfgPath = path8.join(RUNTIME_DIR, "qemu-runtime.json");
       const runtimeCfg = {
         updatedAt: (/* @__PURE__ */ new Date()).toISOString(),
         accelPriority: ["tcg", "kvm"],
@@ -5210,7 +5621,7 @@ var QemuInstaller = class {
         imagesDir: IMAGES_DIR,
         runtimeBinDir: RUNTIME_BIN_DIR
       };
-      fs7.writeFileSync(cfgPath, JSON.stringify(runtimeCfg, null, 2), "utf8");
+      fs8.writeFileSync(cfgPath, JSON.stringify(runtimeCfg, null, 2), "utf8");
       this.setStep("configuring_runtime", "completed", "TCG-first runtime configured");
       this.pushLog("info", `\u0110\xE3 l\u01B0u c\u1EA5u h\xECnh runtime t\u1EA1i ${cfgPath} (\u01B0u ti\xEAn TCG / NO KVM).`);
       this.state.tcgNotice = !verifiedQemuCaps.kvmAvailable ? "Kh\xF4ng c\xF3 /dev/kvm \u2014 CloudPhone s\u1EBD ch\u1EA1y b\u1EB1ng m\xF4 ph\u1ECFng ph\u1EA7n m\u1EC1m QEMU TCG (NO KVM)." : null;
@@ -5372,9 +5783,9 @@ var realtimeHub = new RealtimeHub();
 // server.ts
 var PORT = Number(process.env.PORT || 3e3);
 var isProd = process.env.NODE_ENV === "production";
-var UPLOAD_TMP = path8.join(DATA_DIR, "tmp_uploads");
-if (!fs8.existsSync(UPLOAD_TMP)) {
-  fs8.mkdirSync(UPLOAD_TMP, { recursive: true });
+var UPLOAD_TMP = path9.join(DATA_DIR, "tmp_uploads");
+if (!fs9.existsSync(UPLOAD_TMP)) {
+  fs9.mkdirSync(UPLOAD_TMP, { recursive: true });
 }
 var upload = multer({
   dest: UPLOAD_TMP,
@@ -6163,6 +6574,126 @@ async function bootstrapServer() {
     }
     res.json({ vm });
   });
+  app.get("/api/vms/:id/stream/status", requireAuth, (req, res) => {
+    const { vm, error, code } = findOwnedVm(req, req.params.id);
+    if (!vm) {
+      res.status(code).json({ error });
+      return;
+    }
+    const caps = probeHostCapabilities();
+    const status = screenStreamService.getStatus(vm, {
+      adbForwardActive: vmManager.getAdbForwardActive(vm.id),
+      adbAvailable: caps.adbAvailable,
+      qmpSocketPath: vmManager.getQmpSocketPath(vm.id)
+    });
+    res.json(status);
+  });
+  app.get("/api/vms/:id/stream/frame.jpg", requireAuth, async (req, res) => {
+    const { vm, error, code } = findOwnedVm(req, req.params.id);
+    if (!vm) {
+      res.status(code).json({ error });
+      return;
+    }
+    const caps = probeHostCapabilities();
+    const quality = normalizeStreamQuality(req.query.quality);
+    const fps = clampStreamFps(req.query.fps);
+    const vmRoot = store.getVmRootDir(vm.id);
+    const adbBin = resolveRuntimeBinary(process.env.ADB_BIN || "adb");
+    const frame = await screenStreamService.captureFrame(vm, vmRoot, {
+      adbForwardActive: vmManager.getAdbForwardActive(vm.id),
+      adbAvailable: caps.adbAvailable,
+      adbBin,
+      qmpSocketPath: vmManager.getQmpSocketPath(vm.id),
+      quality,
+      fps,
+      requireJpeg: false
+    });
+    if (!frame.ok || !frame.buffer || !frame.contentType) {
+      res.setHeader("Cache-Control", "no-store");
+      res.status(503).json({
+        ok: false,
+        source: frame.source,
+        reason: frame.reason || "Ch\u01B0a c\xF3 khung h\xECnh t\u1EEB CloudPhone."
+      });
+      return;
+    }
+    res.setHeader("Content-Type", frame.contentType);
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+    res.setHeader("X-Moon-Frame-Source", frame.source);
+    res.setHeader("X-Moon-Frame-Latency-Ms", String(frame.latencyMs));
+    res.send(frame.buffer);
+  });
+  app.get("/api/vms/:id/stream/mjpeg", requireAuth, async (req, res) => {
+    const { vm, error, code } = findOwnedVm(req, req.params.id);
+    if (!vm) {
+      res.status(code).json({ error });
+      return;
+    }
+    const caps = probeHostCapabilities();
+    const quality = normalizeStreamQuality(req.query.quality);
+    const fps = clampStreamFps(req.query.fps);
+    const intervalMs = Math.max(8, Math.round(1e3 / fps));
+    const vmRoot = store.getVmRootDir(vm.id);
+    const adbBin = resolveRuntimeBinary(process.env.ADB_BIN || "adb");
+    let closed = false;
+    req.on("close", () => {
+      closed = true;
+    });
+    const captureOnce = () => screenStreamService.captureFrame(vm, vmRoot, {
+      adbForwardActive: vmManager.getAdbForwardActive(vm.id),
+      adbAvailable: caps.adbAvailable,
+      adbBin,
+      qmpSocketPath: vmManager.getQmpSocketPath(vm.id),
+      quality,
+      fps,
+      requireJpeg: true
+    });
+    let firstFrame = await captureOnce();
+    const deadline = Date.now() + 2500;
+    while (!closed && !firstFrame.ok && vm.status === "running" && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 250));
+      firstFrame = await captureOnce();
+    }
+    if (closed) return;
+    if (!firstFrame.ok || !firstFrame.buffer) {
+      res.setHeader("Cache-Control", "no-store");
+      res.status(503).json({
+        ok: false,
+        source: firstFrame.source,
+        reason: firstFrame.reason || "Ch\u01B0a c\xF3 lu\u1ED3ng MJPEG th\u1EADt t\u1EEB CloudPhone."
+      });
+      return;
+    }
+    res.setHeader("Content-Type", `multipart/x-mixed-replace; boundary=${MJPEG_BOUNDARY}`);
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, pre-check=0, post-check=0");
+    res.setHeader("Pragma", "no-cache");
+    res.setHeader("Connection", "close");
+    res.setHeader("X-Accel-Buffering", "no");
+    res.setHeader("X-Moon-Stream-Fps", String(fps));
+    res.flushHeaders?.();
+    res.write(buildMjpegFrameChunk(firstFrame.buffer));
+    let consecutiveErrors = 0;
+    while (!closed) {
+      const tickStart = Date.now();
+      const latestVm = store.db.vms.find((v) => v.id === vm.id);
+      if (!latestVm || latestVm.status !== "running") break;
+      const frame = await captureOnce();
+      if (closed) break;
+      if (frame.ok && frame.buffer && frame.contentType === "image/jpeg") {
+        consecutiveErrors = 0;
+        res.write(buildMjpegFrameChunk(frame.buffer));
+      } else {
+        consecutiveErrors += 1;
+        if (consecutiveErrors >= 10) break;
+      }
+      const elapsed = Date.now() - tickStart;
+      const waitMs = Math.max(4, intervalMs - elapsed);
+      await new Promise((r) => setTimeout(r, waitMs));
+    }
+    if (!res.writableEnded) {
+      res.end();
+    }
+  });
   app.post("/api/vms/:id/start", requireAuth, async (req, res) => {
     const { vm, error, code } = findOwnedVm(req, req.params.id);
     if (!vm) {
@@ -6346,16 +6877,16 @@ async function bootstrapServer() {
     const rel = normalizeAndroidRelativePath(String(req.query.path || ""));
     try {
       const { resolved } = store.resolveConfinedStoragePath(vm.id, rel);
-      if (!fs8.existsSync(resolved) || !fs8.statSync(resolved).isDirectory()) {
+      if (!fs9.existsSync(resolved) || !fs9.statSync(resolved).isDirectory()) {
         res.status(404).json({ error: "Th\u01B0 m\u1EE5c kh\xF4ng t\u1ED3n t\u1EA1i." });
         return;
       }
-      const names = fs8.readdirSync(resolved, { withFileTypes: true });
+      const names = fs9.readdirSync(resolved, { withFileTypes: true });
       const entries = names.map((d) => {
-        const full = path8.join(resolved, d.name);
-        const stat = fs8.statSync(full);
+        const full = path9.join(resolved, d.name);
+        const stat = fs9.statSync(full);
         const isDir = d.isDirectory();
-        const ext = isDir ? "" : path8.extname(d.name).toLowerCase();
+        const ext = isDir ? "" : path9.extname(d.name).toLowerCase();
         return {
           name: d.name,
           path: toAndroidAbsolutePath(rel ? `${rel}/${d.name}` : d.name),
@@ -6389,7 +6920,7 @@ async function bootstrapServer() {
     );
     try {
       const { resolved } = store.resolveConfinedStoragePath(vm.id, rel);
-      fs8.mkdirSync(resolved, { recursive: true });
+      fs9.mkdirSync(resolved, { recursive: true });
       vmManager.appendLog(vm.id, "event", "info", `T\u1EA1o th\u01B0 m\u1EE5c: ${toAndroidAbsolutePath(rel)}`);
       vmManager.emitVm(vm);
       res.status(201).json({ ok: true, path: toAndroidAbsolutePath(rel) });
@@ -6404,7 +6935,7 @@ async function bootstrapServer() {
     (req, res) => {
       const { vm, error, code } = findOwnedVm(req, req.params.id);
       if (!vm) {
-        if (req.file && fs8.existsSync(req.file.path)) fs8.unlinkSync(req.file.path);
+        if (req.file && fs9.existsSync(req.file.path)) fs9.unlinkSync(req.file.path);
         res.status(code).json({ error });
         return;
       }
@@ -6419,9 +6950,9 @@ async function bootstrapServer() {
           vm.id,
           relDir ? `${relDir}/${safeName}` : safeName
         );
-        fs8.mkdirSync(path8.dirname(resolved), { recursive: true });
-        fs8.copyFileSync(req.file.path, resolved);
-        fs8.unlinkSync(req.file.path);
+        fs9.mkdirSync(path9.dirname(resolved), { recursive: true });
+        fs9.copyFileSync(req.file.path, resolved);
+        fs9.unlinkSync(req.file.path);
         const androidPath = toAndroidAbsolutePath(relDir ? `${relDir}/${safeName}` : safeName);
         vmManager.appendLog(vm.id, "event", "info", `\u0110\xE3 upload t\u1EC7p: ${androidPath} (${req.file.size} B).`);
         let apkInspection = null;
@@ -6460,7 +6991,7 @@ async function bootstrapServer() {
           apkJob
         });
       } catch (err) {
-        if (req.file && fs8.existsSync(req.file.path)) fs8.unlinkSync(req.file.path);
+        if (req.file && fs9.existsSync(req.file.path)) fs9.unlinkSync(req.file.path);
         sendSafeError(req, res, err, "upload_file", 500, "Upload th\u1EA5t b\u1EA1i.", vm.id);
       }
     }
@@ -6475,12 +7006,12 @@ async function bootstrapServer() {
     const rel = normalizeAndroidRelativePath(androidPath || "");
     try {
       const { resolved } = store.resolveConfinedStoragePath(vm.id, rel);
-      if (!fs8.existsSync(resolved) || fs8.statSync(resolved).isDirectory()) {
+      if (!fs9.existsSync(resolved) || fs9.statSync(resolved).isDirectory()) {
         res.status(404).json({ error: "Kh\xF4ng t\xECm th\u1EA5y t\u1EC7p APK." });
         return;
       }
-      const fileName = path8.basename(resolved);
-      const relDir = path8.posix.dirname(rel) === "." ? "" : path8.posix.dirname(rel);
+      const fileName = path9.basename(resolved);
+      const relDir = path9.posix.dirname(rel) === "." ? "" : path9.posix.dirname(rel);
       const job = buildApkInstallJob(vm.id, fileName, resolved, relDir);
       vmManager.appendLog(
         vm.id,
@@ -6509,11 +7040,11 @@ async function bootstrapServer() {
     const rel = normalizeAndroidRelativePath(String(req.query.path || ""));
     try {
       const { resolved } = store.resolveConfinedStoragePath(vm.id, rel);
-      if (!fs8.existsSync(resolved) || fs8.statSync(resolved).isDirectory()) {
+      if (!fs9.existsSync(resolved) || fs9.statSync(resolved).isDirectory()) {
         res.status(404).json({ error: "Kh\xF4ng t\xECm th\u1EA5y t\u1EC7p \u0111\u1EC3 t\u1EA3i v\u1EC1." });
         return;
       }
-      res.download(resolved, path8.basename(resolved));
+      res.download(resolved, path9.basename(resolved));
     } catch (err) {
       sendSafeError(req, res, err, "download_file", 400, "\u0110\u01B0\u1EDDng d\u1EABn t\u1EC7p kh\xF4ng h\u1EE3p l\u1EC7.", vm.id);
     }
@@ -6527,17 +7058,17 @@ async function bootstrapServer() {
     const { androidPath, newName } = req.body;
     const rel = normalizeAndroidRelativePath(androidPath || "");
     const safeNew = sanitizeFileName(newName || "");
-    const relDir = path8.posix.dirname(rel) === "." ? "" : path8.posix.dirname(rel);
+    const relDir = path9.posix.dirname(rel) === "." ? "" : path9.posix.dirname(rel);
     const nextRel = relDir ? `${relDir}/${safeNew}` : safeNew;
     try {
       const src = store.resolveConfinedStoragePath(vm.id, rel);
       const dst = store.resolveConfinedStoragePath(vm.id, nextRel);
-      if (!fs8.existsSync(src.resolved)) {
+      if (!fs9.existsSync(src.resolved)) {
         res.status(404).json({ error: "T\u1EC7p ho\u1EB7c th\u01B0 m\u1EE5c kh\xF4ng t\u1ED3n t\u1EA1i." });
         return;
       }
-      fs8.renameSync(src.resolved, dst.resolved);
-      vmManager.appendLog(vm.id, "event", "info", `\u0110\u1ED5i t\xEAn: ${path8.basename(src.resolved)} -> ${safeNew}`);
+      fs9.renameSync(src.resolved, dst.resolved);
+      vmManager.appendLog(vm.id, "event", "info", `\u0110\u1ED5i t\xEAn: ${path9.basename(src.resolved)} -> ${safeNew}`);
       res.json({ ok: true, newPath: toAndroidAbsolutePath(nextRel) });
     } catch (err) {
       sendSafeError(req, res, err, "rename_file", 400, "Kh\xF4ng th\u1EC3 \u0111\u1ED5i t\xEAn.", vm.id);
@@ -6556,11 +7087,11 @@ async function bootstrapServer() {
     }
     try {
       const { resolved } = store.resolveConfinedStoragePath(vm.id, rel);
-      if (!fs8.existsSync(resolved)) {
+      if (!fs9.existsSync(resolved)) {
         res.status(404).json({ error: "Kh\xF4ng t\xECm th\u1EA5y t\u1EC7p ho\u1EB7c th\u01B0 m\u1EE5c." });
         return;
       }
-      fs8.rmSync(resolved, { recursive: true, force: true });
+      fs9.rmSync(resolved, { recursive: true, force: true });
       vmManager.appendLog(vm.id, "event", "info", `\u0110\xE3 x\xF3a: ${toAndroidAbsolutePath(rel)}`);
       vmManager.emitVm(vm);
       res.json({ ok: true });
@@ -6766,10 +7297,10 @@ async function bootstrapServer() {
       actorUsername: req.user.username,
       action: "system.backup",
       targetType: "system",
-      targetId: path8.basename(file),
-      detail: `T\u1EA1o b\u1EA3n sao l\u01B0u c\u01A1 s\u1EDF d\u1EEF li\u1EC7u: ${path8.basename(file)}.`
+      targetId: path9.basename(file),
+      detail: `T\u1EA1o b\u1EA3n sao l\u01B0u c\u01A1 s\u1EDF d\u1EEF li\u1EC7u: ${path9.basename(file)}.`
     });
-    res.json({ ok: true, backupFile: path8.basename(file) });
+    res.json({ ok: true, backupFile: path9.basename(file) });
   });
   app.post("/api/appeals", (req, res) => {
     try {
@@ -7304,11 +7835,11 @@ async function bootstrapServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path8.resolve("dist");
-    const indexHtml = path8.join(distDir, "index.html");
+    const distDir = path9.resolve("dist");
+    const indexHtml = path9.join(distDir, "index.html");
     app.use(express.static(distDir));
     app.get("*", (_req, res) => {
-      if (!fs8.existsSync(indexHtml)) {
+      if (!fs9.existsSync(indexHtml)) {
         res.status(503).send("Frontend build not found. Run npm run build first.");
         return;
       }

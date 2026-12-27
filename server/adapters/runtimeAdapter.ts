@@ -11,6 +11,7 @@ export interface QemuLaunchOptions {
   netdevMode?: QemuNetdevMode;
   biosDir?: string | null;
   enableVnc?: boolean;
+  qmpSocketPath?: string | null;
 }
 
 export interface QemuLaunchPlan {
@@ -38,6 +39,10 @@ export function isVncPortError(stderr: string): boolean {
 
 export function isVncUnsupportedError(stderr: string): boolean {
   return /-vnc:\s*invalid option|vnc.*not supported|vnc support.*disabled/i.test(stderr);
+}
+
+export function isQmpError(stderr: string): boolean {
+  return /-qmp|qmp.*socket|failed to bind socket|unix:/i.test(stderr);
 }
 
 function canBindLocalPort(port: number, host: string): Promise<number | null> {
@@ -176,6 +181,9 @@ export function buildQemuLaunchPlan(
   args.push('-display', 'none');
   if (options?.enableVnc !== false) {
     args.push('-vnc', `127.0.0.1:${vncDisplay}`);
+  }
+  if (options?.qmpSocketPath) {
+    args.push('-qmp', `unix:${options.qmpSocketPath},server=on,wait=off`);
   }
 
   if (netdevMode === 'user-hostfwd') {

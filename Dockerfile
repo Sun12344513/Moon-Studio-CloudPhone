@@ -4,6 +4,12 @@ FROM node:22-bookworm-slim AS builder
 # Copy official Bun binary compatible with Debian glibc
 COPY --from=oven/bun:1-debian /usr/local/bin/bun /usr/local/bin/bun
 
+# Ensure curl and CA certificates are available during build stage
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 
 # Copy package manifest and Bun lockfile first for layer caching
@@ -35,10 +41,11 @@ ENV NODE_ENV=production \
 
 WORKDIR /app
 
-# Install runtime dependencies for QEMU/Android virtualization (NO-KVM TCG compatible)
+# Install runtime dependencies for QEMU/Android virtualization (NO-KVM TCG compatible), curl, and ffmpeg (JPG/MJPEG fallback stream)
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     curl \
+    ffmpeg \
     unzip \
     xz-utils \
     qemu-system-x86 \
