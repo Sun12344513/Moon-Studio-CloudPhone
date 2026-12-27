@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Moon Studio CloudPhone</title>
+    <meta name="description" content="Nền tảng điện thoại Android 15 trên trình duyệt, vận hành bằng QEMU và quản lý máy ảo toàn diện thuộc hệ sinh thái Moon Studio." />
+    <meta property="og:title" content="Moon Studio CloudPhone" />
+    <meta property="og:description" content="Nền tảng điện thoại Android 15 trên trình duyệt, vận hành bằng QEMU và quản lý máy ảo toàn diện thuộc hệ sinh thái Moon Studio." />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#0A66FF" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="MoonPhone" />
+    <link rel="manifest" href="/manifest.json" />
+    <link rel="icon" type="image/jpeg" href="/moon-logo.jpg" />
+    <link rel="apple-touch-icon" href="/moon-logo.jpg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <script>
+      (function () {
+        try {
+          var t = localStorage.getItem('moon_theme');
+          var dark = t === 'dark' || ((!t || t === 'system') && window.matchMedia('(prefers-color-scheme: dark)').matches);
+          if (dark) document.documentElement.classList.add('dark');
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body class="bg-[#F5F5F7] text-[#111827] dark:bg-[#0B0F17] dark:text-[#F3F4F6] antialiased selection:bg-[#0A66FF]/15 selection:text-[#0A66FF]">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
+

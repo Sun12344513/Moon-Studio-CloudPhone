@@ -1,0 +1,937 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawn, type ChildProcess } from 'node:child_process';
+import type {
+  LogEntry,
+  LogLevel,
+  LogSource,
+  RootMode,
+  RotationMode,
+  VmInstance,
+} from '../src/shared/types.js';
+import { generateVmDisplayId } from '../src/shared/validation.js';
+import { buildVmFailureMessage, dispatchDevicePush } from './adapters/notificationAdapter.js';
+import { buildQemuLaunchPlan } from './adapters/runtimeAdapter.js';
+import { probeHostCapabilities, resolveRuntimeBinary } from './hostProbe.js';
+import { defaultVmNetworkConfig, defaultVmSensors, store } from './store.js';
+
+type LogListener = (entry: LogEntry) => void;
+type VmListener = (vm: VmInstance) => void;
+
+const MAX_LOGS_PER_VM = 500;
+
+export class VmManager {
+  private processes = new Map<string, ChildProcess>();
+  private logcatProcesses = new Map<string, ChildProcess>();
+  private logListeners = new Set<LogListener>();
+  private vmListeners = new Set<VmListener>();
+  private watchdogTimer: NodeJS.Timeout | null = null;
+  private manualStops = new Set<string>();
+
+  public startWatchdog(): void {
+    if (this.watchdogTimer) return;
+    this.watchdogTimer = setInterval(() => {
+      for (const vm of store.db.vms) {
+        if (vm.status === 'running' && vm.startedAt) {
+          vm.uptimeSeconds = Math.max(0, Math.floor((Date.now() - Date.parse(vm.startedAt)) / 1000));
+          const proc = this.processes.get(vm.id);
+          if (vm.pid && (!proc || proc.killed)) {
+            vm.status = 'error';
+            vm.pid = null;
+            vm.cpuUsagePercent = null;
+            vm.ramUsageMb = null;
+            vm.lastErrorCode = 'MS-VM-002';
+            vm.lastError = 'Không thể duy trì tiến trình CloudPhone. Hệ thống đang tự kiểm tra.';
+            this.appendLog(vm.id, 'qemu', 'error', `[${vm.displayId}] QEMU process exited unexpectedly.`);
+            this.emitVm(vm);
+            if (vm.autoRestart && !this.manualStops.has(vm.id)) {
+              this.appendLog(vm.id, 'event', 'warn', `[${vm.displayId}] Tự động phục hồi (auto-restart)...`);
+              void this.startVm(vm.id, true);
+            }
+          }
+        }
+      }
+    }, 3000);
+  }
+
+  public stopWatchdog(): void {
+    if (this.watchdogTimer) {
+      clearInterval(this.watchdogTimer);
+      this.watchdogTimer = null;
+    }
+    for (const [, proc] of this.logcatProcesses) {
+      proc.kill('SIGTERM');
+    }
+    this.logcatProcesses.clear();
+    for (const [, proc] of this.processes) {
+      proc.kill('SIGTERM');
+    }
+    this.processes.clear();
+  }
+
+  public onLog(listener: LogListener): () => void {
+    this.logListeners.add(listener);
+    return () => this.logListeners.delete(listener);
+  }
+
+  public onVmChange(listener: VmListener): () => void {
+    this.vmListeners.add(listener);
+    return () => this.vmListeners.delete(listener);
+  }
+
+  public emitVm(vm: VmInstance): void {
+    const storageRoot = store.getVmStorageRoot(vm.id);
+    vm.storageUsedBytes = store.computeDirectorySize(storageRoot);
+    vm.updatedAt = new Date().toISOString();
+    store.scheduleSave();
+    for (const listener of this.vmListeners) {
+      listener(vm);
+    }
+  }
+
+  public appendLog(vmId: string, source: LogSource, level: LogLevel, message: string): LogEntry {
+    const entry: LogEntry = {
+      id: `log_${crypto.randomUUID().slice(0, 12)}`,
+      vmId,
+      source,
+      level,
+      message,
+      timestamp: new Date().toISOString(),
+    };
+    if (!store.db.logsByVm[vmId]) {
+      store.db.logsByVm[vmId] = [];
+    }
+    const list = store.db.logsByVm[vmId];
+    list.push(entry);
+    if (list.length > MAX_LOGS_PER_VM) {
+      store.db.logsByVm[vmId] = list.slice(list.length - MAX_LOGS_PER_VM);
+    }
+
+    try {
+      const vmRoot = store.getVmRootDir(vmId);
+      const logDir = path.join(vmRoot, 'logs');
+      if (!fs.existsSync(logDir)) fs.mkdirSync(logDir, { recursive: true });
+      fs.appendFileSync(
+        path.join(logDir, 'vm.log'),
+        `[${entry.timestamp}] [${source.toUpperCase()}] [${level.toUpperCase()}] ${message}\n`,
+        'utf8',
+      );
+    } catch {
+      // Non-fatal
+    }
+
+    store.scheduleSave();
+    for (const listener of this.logListeners) {
+      listener(entry);
+    }
+    return entry;
+  }
+
+  public createVm(params: {
+    ownerId: string;
+    ownerUsername: string;
+    name: string;
+    cpuCores: number;
+    ramMb: number;
+    diskGb: number;
+    autoRestart: boolean;
+  }): VmInstance {
+    store.db.vmCounter += 1;
+    const seq = String(store.db.vmCounter).padStart(2, '0');
+    const id = `ms-vm-${crypto.randomBytes(4).toString('hex')}`;
+    const existingDisplayIds = store.db.vms.map((v) => v.displayId);
+    const displayId = generateVmDisplayId(existingDisplayIds);
+    const caps = probeHostCapabilities();
+    const now = new Date().toISOString();
+
+    const vm: VmInstance = {
+      id,
+      displayId,
+      ownerId: params.ownerId,
+      ownerUsername: params.ownerUsername,
+      name: params.name.trim() || `Moon Pixel ${seq}`,
+      androidVersion: 'Android 15 (AOSP)',
+      deviceProfile: 'Pixel-style profile (1080×2400 @ 420dpi)',
+      imageSourceLabel:
+        caps.androidImagesFound.length > 0
+          ? path.basename(caps.androidImagesFound[0])
+          : 'Android 15 AOSP (chưa gắn image)',
+      cpuCores: params.cpuCores,
+      ramMb: params.ramMb,
+      diskGb: params.diskGb,
+      status: 'stopped',
+      autoRestart: params.autoRestart,
+      adbPort: 5554 + (store.db.vmCounter * 2) % 400,
+      vncPort: 5900 + (store.db.vmCounter % 200),
+      wsStreamPath: `/ws/vm/${id}`,
+      pid: null,
+      startedAt: null,
+      uptimeSeconds: 0,
+      lastError: null,
+      lastErrorCode: null,
+      cpuUsagePercent: null,
+      ramUsageMb: null,
+      createdAt: now,
+      updatedAt: now,
+      autoInstallApk: false,
+      storageUsedBytes: 0,
+      runtimeMode: caps.recommendedRuntimeMode,
+      runtimeNotice:
+        caps.recommendedRuntimeMode === 'unavailable'
+          ? 'Môi trường hiện tại chưa có runtime QEMU/Android image tương thích.'
+          : null,
+      sensors: defaultVmSensors(),
+      network: defaultVmNetworkConfig(),
+      rootPolicy: {
+        mode: 'off',
+        supportedByImage: false,
+        supportNote:
+          caps.androidImagesFound.length > 0
+            ? 'Cần kiểm tra image AOSP userdebug/Magisk để xác nhận khả năng su binary.'
+            : 'Chính sách Root đã được lưu sẵn trong cấu hình máy ảo và sẽ áp dụng khi khởi động trên image hỗ trợ Root.',
+        apps: [
+          {
+            packageName: 'com.termux',
+            appLabel: 'Termux',
+            allowed: false,
+            updatedAt: now,
+            updatedBy: params.ownerUsername,
+          },
+          {
+            packageName: 'com.topjohnwu.magisk',
+            appLabel: 'Manager Utility',
+            allowed: false,
+            updatedAt: now,
+            updatedBy: params.ownerUsername,
+          },
+        ],
+        history: [
+          {
+            id: `rh_${crypto.randomUUID().slice(0, 8)}`,
+            action: 'mode_change',
+            detail: `[${displayId}] Khởi tạo máy ảo với chế độ Root OFF.`,
+            timestamp: now,
+            actor: params.ownerUsername,
+          },
+        ],
+      },
+    };
+
+    const vmRoot = store.getVmRootDir(vm.id);
+    store.getVmStorageRoot(vm.id);
+    fs.writeFileSync(path.join(vmRoot, 'vm-config.json'), JSON.stringify(vm, null, 2), 'utf8');
+    fs.writeFileSync(
+      path.join(vmRoot, 'root-policy.json'),
+      JSON.stringify(vm.rootPolicy, null, 2),
+      'utf8',
+    );
+
+    store.db.vms.unshift(vm);
+    this.appendLog(vm.id, 'event', 'info', `[${displayId}] Đã tạo máy ảo "${vm.name}".`);
+    this.appendLog(
+      vm.id,
+      'system',
+      'info',
+      `[${displayId}] Cấu hình: ${vm.cpuCores} vCPU, ${vm.ramMb} MB RAM, ${vm.diskGb} GB Disk · ${vm.deviceProfile}.`,
+    );
+
+    store.pushNotification(
+      params.ownerId,
+      'vm',
+      'CloudPhone Created Successfully!',
+      `CloudPhone của bạn đã được tạo thành công!\n\nMachine: ${vm.name}\nMachine ID: ${displayId}\nCPU: ${vm.cpuCores} Cores\nRAM: ${vm.ramMb} MB\n\nCloudPhone của bạn đã sẵn sàng để khởi động.`,
+      'vm',
+      {
+        vmId: vm.id,
+        vmDisplayId: displayId,
+        actionKind: 'open_vm',
+        actionLabel: 'Mở máy ngay',
+      },
+    );
+
+    this.emitVm(vm);
+    return vm;
+  }
+
+  public async startVm(vmId: string, isAutoRecover = false): Promise<VmInstance> {
+    const vm = store.db.vms.find((v) => v.id === vmId);
+    if (!vm) throw new Error('Không tìm thấy máy ảo.');
+
+    this.manualStops.delete(vmId);
+    vm.status = 'starting';
+    vm.lastError = null;
+    vm.lastErrorCode = null;
+    this.emitVm(vm);
+
+    this.appendLog(
+      vm.id,
+      'boot',
+      'info',
+      isAutoRecover
+        ? `[${vm.displayId}] Khởi động lại tự động...`
+        : `[${vm.displayId}] Nhận diện môi trường & lựa chọn runtime tương thích (ưu tiên NO KVM / TCG)...`,
+    );
+
+    const caps = probeHostCapabilities();
+    const vmRoot = store.getVmRootDir(vm.id);
+    const plan = buildQemuLaunchPlan(vm, vmRoot, caps);
+    vm.runtimeMode = plan.mode;
+
+    this.appendLog(
+      vm.id,
+      'qemu',
+      caps.tcgAvailable ? 'info' : 'warn',
+      `[${vm.displayId}] QEMU=${caps.tcgAvailable ? 'OK' : 'MISSING'}, TCG(NO KVM)=${caps.tcgAvailable ? 'OK' : 'MISSING'}, KVM(optional)=${caps.kvmAvailable ? 'AVAILABLE' : 'NOT_PRESENT'}, Image=${caps.androidImagesFound.length > 0 ? 'OK' : 'MISSING'}.`,
+    );
+
+    // Friendly error MS-VM-001 when runtime is unavailable — never blame KVM or mandate Docker!
+    if (plan.mode === 'unavailable' || (!plan.binary && plan.mode !== 'external-worker')) {
+      const errorCode = plan.errorCode || 'MS-VM-001';
+      const userFacingMsg =
+        'Không thể khởi động CloudPhone. Vui lòng thử lại hoặc liên hệ hỗ trợ.';
+
+      vm.status = 'error';
+      vm.pid = null;
+      vm.startedAt = null;
+      vm.cpuUsagePercent = null;
+      vm.ramUsageMb = null;
+      vm.lastError = userFacingMsg;
+      vm.lastErrorCode = errorCode;
+      vm.runtimeNotice = userFacingMsg;
+
+      // Record exact real cause in Admin system error logs only
+      store.recordError(new Error(plan.reason), {
+        task: 'vm_start_preflight',
+        vmId: vm.id,
+        vmDisplayId: vm.displayId,
+        userId: vm.ownerId,
+        errorCode,
+      });
+
+      this.appendLog(vm.id, 'qemu', 'error', `[${vm.displayId}] [${errorCode}] ${plan.reason}`);
+
+      const failureMsg = buildVmFailureMessage(vm.displayId);
+      const ntf = store.pushNotification(
+        vm.ownerId,
+        'vm',
+        failureMsg.title,
+        failureMsg.body,
+        'support',
+        { vmId: vm.id, vmDisplayId: vm.displayId, actionKind: 'support', actionLabel: failureMsg.actionLabel },
+      );
+      dispatchDevicePush(ntf, store.db.pushDevices);
+
+      this.emitVm(vm);
+      return vm;
+    }
+
+    if (plan.mode === 'external-worker') {
+      const workerUrl = process.env.VM_WORKER_URL?.trim() || '';
+      try {
+        const healthUrl = workerUrl.endsWith('/') ? `${workerUrl}health` : `${workerUrl}/health`;
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 3500);
+        try {
+          const resp = await fetch(healthUrl, { method: 'GET', signal: ctrl.signal });
+          if (!resp.ok) {
+            throw new Error(`External VM worker returned HTTP ${resp.status}`);
+          }
+        } finally {
+          clearTimeout(timer);
+        }
+        this.appendLog(vm.id, 'event', 'info', `[${vm.displayId}] ${plan.reason}`);
+        vm.status = 'running';
+        vm.startedAt = new Date().toISOString();
+        vm.runtimeNotice = plan.reason;
+        this.emitVm(vm);
+        return vm;
+      } catch (err) {
+        const detail = err instanceof Error ? err.message : 'External VM worker unreachable';
+        vm.status = 'error';
+        vm.pid = null;
+        vm.startedAt = null;
+        vm.lastErrorCode = 'MS-VM-001';
+        vm.lastError = 'Không thể khởi động CloudPhone. Vui lòng thử lại hoặc liên hệ hỗ trợ.';
+        vm.runtimeNotice = vm.lastError;
+        store.recordError(new Error(detail), {
+          task: 'vm_start_external_worker',
+          vmId: vm.id,
+          vmDisplayId: vm.displayId,
+          userId: vm.ownerId,
+          errorCode: 'MS-VM-001',
+        });
+        this.appendLog(vm.id, 'qemu', 'error', `[${vm.displayId}] [MS-VM-001] ${detail}`);
+        this.emitVm(vm);
+        return vm;
+      }
+    }
+
+    try {
+      const resolvedBin = resolveRuntimeBinary(plan.binary!);
+      const child = spawn(resolvedBin, plan.args, {
+        shell: false,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      this.processes.set(vm.id, child);
+      let spawnFailed: Error | null = null;
+      let earlyStderr = '';
+      child.once('error', (err) => {
+        spawnFailed = err;
+      });
+      child.stdout?.on('data', (chunk: Buffer) => {
+        for (const line of chunk.toString('utf8').split(/\r?\n/)) {
+          if (line.trim()) this.appendLog(vm.id, 'qemu', 'info', line.trim());
+        }
+      });
+      child.stderr?.on('data', (chunk: Buffer) => {
+        const text = chunk.toString('utf8');
+        if (earlyStderr.length < 1024) earlyStderr += text;
+        for (const line of text.split(/\r?\n/)) {
+          if (line.trim()) this.appendLog(vm.id, 'qemu', 'warn', line.trim());
+        }
+      });
+
+      // Verify QEMU actually stays alive before transitioning VM to 'running' (never fake Running)
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      if (spawnFailed || child.exitCode !== null || child.killed) {
+        this.processes.delete(vm.id);
+        const detail =
+          (spawnFailed as Error | null)?.message ||
+          earlyStderr.trim() ||
+          `QEMU thoát sớm với mã ${child.exitCode ?? 'unknown'}.`;
+        vm.status = 'error';
+        vm.pid = null;
+        vm.startedAt = null;
+        vm.lastErrorCode = 'MS-VM-002';
+        vm.lastError = 'Không thể khởi động tiến trình QEMU. Vui lòng kiểm tra cấu hình máy chủ hoặc liên hệ hỗ trợ.';
+        vm.runtimeNotice = vm.lastError;
+        store.recordError(new Error(detail), {
+          task: 'vm_start_spawn_verify',
+          vmId: vm.id,
+          vmDisplayId: vm.displayId,
+          userId: vm.ownerId,
+          errorCode: 'MS-VM-002',
+        });
+        this.appendLog(vm.id, 'qemu', 'error', `[${vm.displayId}] [MS-VM-002] ${detail}`);
+        this.emitVm(vm);
+        return vm;
+      }
+
+      vm.pid = child.pid || null;
+      vm.status = 'running';
+      vm.startedAt = new Date().toISOString();
+      vm.uptimeSeconds = 0;
+      vm.runtimeNotice =
+        plan.mode === 'qemu-tcg'
+          ? 'Đang chạy bằng QEMU TCG (NO KVM) — hiệu năng có thể thấp hơn tăng tốc phần cứng.'
+          : null;
+      vm.lastErrorCode = null;
+      child.on('exit', (code, signal) => {
+        this.processes.delete(vm.id);
+        this.appendLog(
+          vm.id,
+          'qemu',
+          code === 0 ? 'info' : 'error',
+          `[${vm.displayId}] QEMU exited (code=${code}, signal=${signal}).`,
+        );
+        const current = store.db.vms.find((v) => v.id === vm.id);
+        if (!current) return;
+        current.pid = null;
+        current.cpuUsagePercent = null;
+        current.ramUsageMb = null;
+        if (this.manualStops.has(vm.id)) {
+          current.status = 'stopped';
+          current.startedAt = null;
+          current.uptimeSeconds = 0;
+        } else {
+          current.status = 'error';
+          current.lastErrorCode = 'MS-VM-002';
+          current.lastError = 'Không thể duy trì CloudPhone. Vui lòng thử lại hoặc liên hệ hỗ trợ.';
+          if (current.autoRestart) {
+            setTimeout(() => {
+              if (!this.manualStops.has(vm.id)) void this.startVm(vm.id, true);
+            }, 4000);
+          }
+        }
+        this.emitVm(current);
+      });
+
+      this.appendLog(
+        vm.id,
+        'event',
+        'info',
+        `[${vm.displayId}] Đã khởi động (${plan.mode}, PID=${vm.pid}).`,
+      );
+      if (caps.adbAvailable && vm.adbPort) {
+        this.attachAdbLogcat(vm.id, vm.adbPort);
+      }
+
+      store.pushNotification(
+        vm.ownerId,
+        'vm',
+        'Máy ảo đã khởi động',
+        `"${vm.name}" (${vm.displayId}) đang chạy bằng ${plan.mode}.`,
+        'vm',
+        { vmDisplayId: vm.displayId },
+      );
+      this.emitVm(vm);
+      return vm;
+    } catch (err) {
+      store.recordError(err, {
+        task: 'qemu_spawn',
+        vmId: vm.id,
+        vmDisplayId: vm.displayId,
+        userId: vm.ownerId,
+        errorCode: 'MS-VM-001',
+      });
+      vm.status = 'error';
+      vm.lastErrorCode = 'MS-VM-001';
+      vm.lastError = 'Không thể khởi động CloudPhone. Vui lòng thử lại hoặc liên hệ hỗ trợ.';
+      this.appendLog(vm.id, 'qemu', 'error', `[${vm.displayId}] ${err instanceof Error ? err.message : String(err)}`);
+      const failureMsg = buildVmFailureMessage(vm.displayId);
+      const ntf = store.pushNotification(
+        vm.ownerId,
+        'vm',
+        failureMsg.title,
+        failureMsg.body,
+        'support',
+        { vmId: vm.id, vmDisplayId: vm.displayId, actionKind: 'support', actionLabel: failureMsg.actionLabel },
+      );
+      dispatchDevicePush(ntf, store.db.pushDevices);
+      this.emitVm(vm);
+      return vm;
+    }
+  }
+
+  private attachAdbLogcat(vmId: string, adbPort: number): void {
+    const adbBin = process.env.ADB_BIN || 'adb';
+    const serial = `127.0.0.1:${adbPort}`;
+    const existing = this.logcatProcesses.get(vmId);
+    if (existing) existing.kill('SIGTERM');
+
+    try {
+      const logcat = spawn(adbBin, ['-s', serial, 'logcat', '-v', 'time'], {
+        shell: false,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      this.logcatProcesses.set(vmId, logcat);
+      logcat.stdout?.on('data', (chunk: Buffer) => {
+        for (const line of chunk.toString('utf8').split(/\r?\n/)) {
+          if (line.trim()) {
+            const level: LogLevel = / E\//.test(line)
+              ? 'error'
+              : / W\//.test(line)
+                ? 'warn'
+                : 'info';
+            this.appendLog(vmId, 'logcat', level, line.trim());
+          }
+        }
+      });
+      logcat.on('exit', () => {
+        this.logcatProcesses.delete(vmId);
+      });
+    } catch {
+      this.appendLog(vmId, 'logcat', 'warn', 'Không thể kết nối adb logcat.');
+    }
+  }
+
+  public stopVm(vmId: string): VmInstance {
+    const vm = store.db.vms.find((v) => v.id === vmId);
+    if (!vm) throw new Error('Không tìm thấy máy ảo.');
+
+    this.manualStops.add(vmId);
+    vm.status = 'stopping';
+    this.emitVm(vm);
+
+    const logcat = this.logcatProcesses.get(vmId);
+    if (logcat) {
+      logcat.kill('SIGTERM');
+      this.logcatProcesses.delete(vmId);
+    }
+
+    const proc = this.processes.get(vmId);
+    if (proc) {
+      proc.kill('SIGTERM');
+      this.processes.delete(vmId);
+    }
+
+    vm.status = 'stopped';
+    vm.pid = null;
+    vm.startedAt = null;
+    vm.uptimeSeconds = 0;
+    vm.cpuUsagePercent = null;
+    vm.ramUsageMb = null;
+    vm.lastError = null;
+    vm.lastErrorCode = null;
+    this.appendLog(vm.id, 'event', 'info', `[${vm.displayId}] Máy ảo "${vm.name}" đã tắt.`);
+
+    store.pushNotification(
+      vm.ownerId,
+      'vm',
+      'Máy ảo đã dừng',
+      `"${vm.name}" (${vm.displayId}) đã được tắt an toàn.`,
+      'dashboard',
+      { vmDisplayId: vm.displayId },
+    );
+
+    this.emitVm(vm);
+    return vm;
+  }
+
+  public async restartVm(vmId: string): Promise<VmInstance> {
+    this.stopVm(vmId);
+    this.appendLog(vmId, 'event', 'info', 'Đang khởi động lại máy ảo...');
+    return this.startVm(vmId, false);
+  }
+
+  public deleteVm(vmId: string): void {
+    this.stopVm(vmId);
+    store.db.vms = store.db.vms.filter((v) => v.id !== vmId);
+    delete store.db.logsByVm[vmId];
+    store.db.apkJobs = store.db.apkJobs.filter((j) => j.vmId !== vmId);
+    try {
+      const vmRoot = store.getVmRootDir(vmId);
+      if (fs.existsSync(vmRoot)) {
+        fs.rmSync(vmRoot, { recursive: true, force: true });
+      }
+    } catch {
+      // Non-fatal
+    }
+    store.scheduleSave();
+  }
+
+  public updateRotation(vmId: string, rotation: RotationMode): VmInstance {
+    const vm = store.db.vms.find((v) => v.id === vmId);
+    if (!vm) throw new Error('Không tìm thấy máy ảo.');
+    if (!vm.sensors) vm.sensors = defaultVmSensors();
+    vm.sensors.rotation = rotation;
+    this.appendLog(vm.id, 'sensor', 'info', `[${vm.displayId}] Xoay màn hình → ${rotation}.`);
+
+    const caps = probeHostCapabilities();
+    if (vm.status === 'running' && caps.adbAvailable && vm.adbPort) {
+      const adbBin = process.env.ADB_BIN || 'adb';
+      const serial = `127.0.0.1:${vm.adbPort}`;
+      if (rotation === 'auto') {
+        spawn(adbBin, ['-s', serial, 'shell', 'settings', 'put', 'system', 'accelerometer_rotation', '1'], { shell: false, stdio: 'ignore' });
+      } else {
+        const rotVal = rotation === 'landscape' ? '1' : '0';
+        spawn(adbBin, ['-s', serial, 'shell', 'settings', 'put', 'system', 'accelerometer_rotation', '0'], { shell: false, stdio: 'ignore' });
+        spawn(adbBin, ['-s', serial, 'shell', 'settings', 'put', 'system', 'user_rotation', rotVal], { shell: false, stdio: 'ignore' });
+      }
+    }
+    this.emitVm(vm);
+    return vm;
+  }
+
+  public applySensorCommand(
+    vmId: string,
+    payload: {
+      action: 'shake' | 'multi_shake' | 'vibrate' | 'accelerometer' | 'orientation';
+      count?: number;
+      intensity?: number;
+      intervalMs?: number;
+      durationMs?: number;
+      repeat?: number;
+      x?: number;
+      y?: number;
+      z?: number;
+      azimuth?: number;
+      pitch?: number;
+      roll?: number;
+    },
+  ): VmInstance {
+    const vm = store.db.vms.find((v) => v.id === vmId);
+    if (!vm) throw new Error('Không tìm thấy máy ảo.');
+    if (!vm.sensors) vm.sensors = defaultVmSensors();
+    const now = new Date().toISOString();
+
+    if (payload.action === 'shake' || payload.action === 'multi_shake') {
+      const count = Math.max(1, Math.min(50, Math.round(payload.count || (payload.action === 'multi_shake' ? 3 : 1))));
+      const intensity = Math.max(1, Math.min(10, Math.round(payload.intensity ?? 6)));
+      const intervalMs = Math.max(80, Math.min(5000, Math.round(payload.intervalMs ?? 280)));
+      vm.sensors.lastShakeAt = now;
+      vm.sensors.lastShakeCount = count;
+      this.appendLog(
+        vm.id,
+        'sensor',
+        'info',
+        `[${vm.displayId}] Tín hiệu cảm biến (Android VM): Shake ×${count} · cường độ ${intensity}/10 · giãn cách ${intervalMs}ms.`,
+      );
+      const caps = probeHostCapabilities();
+      if (vm.status === 'running' && caps.adbAvailable && vm.adbPort) {
+        const adbBin = process.env.ADB_BIN || 'adb';
+        const serial = `127.0.0.1:${vm.adbPort}`;
+        // Dispatch best-effort sensor acceleration spike hint via ADB when VM is live
+        const accelMag = (9.8 + intensity * 2.1).toFixed(1);
+        spawn(adbBin, ['-s', serial, 'emu', 'sensor', 'set', 'acceleration', `${accelMag}:0:9.8`], {
+          shell: false,
+          stdio: 'ignore',
+        });
+      }
+    } else if (payload.action === 'vibrate') {
+      const durationMs = Math.max(50, Math.min(10000, Math.round(payload.durationMs ?? 300)));
+      const repeat = Math.max(1, Math.min(20, Math.round(payload.repeat ?? 1)));
+      vm.sensors.lastVibrateAt = now;
+      vm.sensors.lastVibrateDurationMs = durationMs;
+      this.appendLog(
+        vm.id,
+        'sensor',
+        'info',
+        `[${vm.displayId}] Rung máy ảo Android (VM Vibration): ${repeat} lần × ${durationMs}ms.`,
+      );
+      const caps = probeHostCapabilities();
+      if (vm.status === 'running' && caps.adbAvailable && vm.adbPort) {
+        const adbBin = process.env.ADB_BIN || 'adb';
+        const serial = `127.0.0.1:${vm.adbPort}`;
+        spawn(adbBin, ['-s', serial, 'shell', 'cmd', 'vibrator_manager', 'synced', 'oneshot', String(durationMs)], {
+          shell: false,
+          stdio: 'ignore',
+        });
+      }
+    } else if (payload.action === 'accelerometer') {
+      if (Number.isFinite(payload.x)) vm.sensors.accelX = Number(payload.x!.toFixed(2));
+      if (Number.isFinite(payload.y)) vm.sensors.accelY = Number(payload.y!.toFixed(2));
+      if (Number.isFinite(payload.z)) vm.sensors.accelZ = Number(payload.z!.toFixed(2));
+      this.appendLog(
+        vm.id,
+        'sensor',
+        'debug',
+        `[${vm.displayId}] Accelerometer (${vm.sensors.accelX}, ${vm.sensors.accelY}, ${vm.sensors.accelZ}).`,
+      );
+    } else if (payload.action === 'orientation') {
+      if (Number.isFinite(payload.azimuth)) vm.sensors.orientationAzimuth = Math.round(payload.azimuth!);
+      if (Number.isFinite(payload.pitch)) vm.sensors.orientationPitch = Math.round(payload.pitch!);
+      if (Number.isFinite(payload.roll)) vm.sensors.orientationRoll = Math.round(payload.roll!);
+      this.appendLog(
+        vm.id,
+        'sensor',
+        'debug',
+        `[${vm.displayId}] Orientation (${vm.sensors.orientationAzimuth}°, ${vm.sensors.orientationPitch}°, ${vm.sensors.orientationRoll}°).`,
+      );
+    }
+
+    this.emitVm(vm);
+    return vm;
+  }
+
+  public updateRootMode(vmId: string, mode: RootMode, actor: string): VmInstance {
+    const vm = store.db.vms.find((v) => v.id === vmId);
+    if (!vm) throw new Error('Không tìm thấy máy ảo.');
+
+    vm.rootPolicy.mode = mode;
+    const label =
+      mode === 'on' ? 'Root ON' : mode === 'off' ? 'Root OFF' : 'Root theo ứng dụng';
+    vm.rootPolicy.history.unshift({
+      id: `rh_${crypto.randomUUID().slice(0, 8)}`,
+      action: 'mode_change',
+      detail: `[${vm.displayId}] Chuyển chế độ quyền Root sang ${label}.`,
+      timestamp: new Date().toISOString(),
+      actor,
+    });
+    if (vm.rootPolicy.history.length > 100) {
+      vm.rootPolicy.history = vm.rootPolicy.history.slice(0, 100);
+    }
+
+    this.persistRootPolicy(vm);
+    this.appendLog(
+      vm.id,
+      'system',
+      vm.rootPolicy.supportedByImage ? 'info' : 'warn',
+      `[${vm.displayId}] Chính sách Root: ${label}.`,
+    );
+    this.emitVm(vm);
+    return vm;
+  }
+
+  public setAppRootGrant(
+    vmId: string,
+    packageName: string,
+    appLabel: string,
+    allowed: boolean,
+    actor: string,
+  ): VmInstance {
+    const vm = store.db.vms.find((v) => v.id === vmId);
+    if (!vm) throw new Error('Không tìm thấy máy ảo.');
+
+    const now = new Date().toISOString();
+    const existing = vm.rootPolicy.apps.find((a) => a.packageName === packageName);
+    if (existing) {
+      existing.allowed = allowed;
+      existing.appLabel = appLabel || existing.appLabel;
+      existing.updatedAt = now;
+      existing.updatedBy = actor;
+    } else {
+      vm.rootPolicy.apps.unshift({
+        packageName,
+        appLabel: appLabel || packageName,
+        allowed,
+        updatedAt: now,
+        updatedBy: actor,
+      });
+    }
+
+    vm.rootPolicy.history.unshift({
+      id: `rh_${crypto.randomUUID().slice(0, 8)}`,
+      action: allowed ? 'grant' : 'revoke',
+      packageName,
+      detail: `[${vm.displayId}] ${allowed ? 'Cấp' : 'Thu hồi'} quyền Root cho ${appLabel || packageName}.`,
+      timestamp: now,
+      actor,
+    });
+    if (vm.rootPolicy.history.length > 100) {
+      vm.rootPolicy.history = vm.rootPolicy.history.slice(0, 100);
+    }
+
+    this.persistRootPolicy(vm);
+    this.appendLog(vm.id, 'system', 'info', `[${vm.displayId}] ${allowed ? 'Cấp' : 'Thu hồi'} Root cho ${packageName}.`);
+    this.emitVm(vm);
+    return vm;
+  }
+
+  private persistRootPolicy(vm: VmInstance): void {
+    try {
+      const vmRoot = store.getVmRootDir(vm.id);
+      fs.writeFileSync(
+        path.join(vmRoot, 'root-policy.json'),
+        JSON.stringify(vm.rootPolicy, null, 2),
+        'utf8',
+      );
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  public dispatchInputEvent(
+    vmId: string,
+    payload: {
+      type: string;
+      pointerId?: number;
+      x?: number;
+      y?: number;
+      x2?: number;
+      y2?: number;
+      scale?: number;
+      key?: string;
+      text?: string;
+    },
+  ): { forwarded: boolean; reason?: string } {
+    const vm = store.db.vms.find((v) => v.id === vmId);
+    if (!vm) return { forwarded: false, reason: 'Không tìm thấy máy ảo.' };
+    const caps = probeHostCapabilities();
+
+    if (vm.status !== 'running' || !caps.adbAvailable || !vm.adbPort) {
+      if (payload.type !== 'pointer_move') {
+        this.appendLog(
+          vm.id,
+          'event',
+          'debug',
+          `[${vm.displayId}] Điều khiển (${payload.type}${payload.key ? `:${payload.key}` : payload.text ? `:"${payload.text.slice(0, 20)}"` : ''}${payload.pointerId !== undefined ? ` #p${payload.pointerId}` : ''}) ghi nhận trên kênh WebSocket.`,
+        );
+      }
+      return {
+        forwarded: false,
+        reason: 'Chưa kết nối runtime Android thật.',
+      };
+    }
+
+    const adbBin = process.env.ADB_BIN || 'adb';
+    const serial = `127.0.0.1:${vm.adbPort}`;
+    let args: string[] | null = null;
+    if (
+      (payload.type === 'tap' || payload.type === 'double_tap') &&
+      Number.isFinite(payload.x) &&
+      Number.isFinite(payload.y)
+    ) {
+      args = ['-s', serial, 'shell', 'input', 'tap', String(Math.round(payload.x!)), String(Math.round(payload.y!))];
+    } else if (
+      payload.type === 'swipe' &&
+      Number.isFinite(payload.x) &&
+      Number.isFinite(payload.y) &&
+      Number.isFinite(payload.x2) &&
+      Number.isFinite(payload.y2)
+    ) {
+      args = [
+        '-s', serial, 'shell', 'input', 'swipe',
+        String(Math.round(payload.x!)), String(Math.round(payload.y!)),
+        String(Math.round(payload.x2!)), String(Math.round(payload.y2!)),
+        '240',
+      ];
+    } else if (payload.type === 'long_press' && Number.isFinite(payload.x) && Number.isFinite(payload.y)) {
+      args = [
+        '-s', serial, 'shell', 'input', 'swipe',
+        String(Math.round(payload.x!)), String(Math.round(payload.y!)),
+        String(Math.round(payload.x!)), String(Math.round(payload.y!)),
+        '650',
+      ];
+    } else if (payload.type === 'text' && payload.text) {
+      // Safe escaped input without shell interpolation
+      args = ['-s', serial, 'shell', 'input', 'text', payload.text.replace(/ /g, '%s')];
+    } else if (payload.type === 'key' && payload.key) {
+      const allowedKeycodes: Record<string, string> = {
+        back: '4',
+        home: '3',
+        recents: '187',
+        power: '26',
+        vol_up: '24',
+        vol_down: '25',
+        enter: '66',
+        backspace: '67',
+        tab: '61',
+        escape: '111',
+      };
+      const code = allowedKeycodes[payload.key];
+      if (code) {
+        args = ['-s', serial, 'shell', 'input', 'keyevent', code];
+      }
+    }
+
+    if (!args) return { forwarded: false, reason: 'Loại sự kiện không hợp lệ hoặc đang chờ phiên ADB.' };
+    spawn(adbBin, args, { shell: false, stdio: 'ignore' });
+    return { forwarded: true };
+  }
+
+  public executeConsoleCommand(vmId: string, commandRaw: string): { output: string } {
+    const vm = store.db.vms.find((v) => v.id === vmId);
+    if (!vm) return { output: 'Không tìm thấy máy ảo.' };
+    const cmd = commandRaw.trim().toLowerCase();
+    this.appendLog(vm.id, 'system', 'info', `[${vm.displayId}] console> ${commandRaw.trim()}`);
+
+    switch (cmd) {
+      case 'help':
+        return {
+          output: 'Các lệnh được phép: status, ping, info, root-status, sensors, storage, help',
+        };
+      case 'status':
+        return {
+          output: `${vm.displayId} | trạng thái=${vm.status} | runtime=${vm.runtimeMode} | PID=${vm.pid ?? 'none'} | uptime=${vm.uptimeSeconds}s`,
+        };
+      case 'info':
+        return {
+          output: `${vm.displayId} · ${vm.name} · ${vm.androidVersion} · ${vm.cpuCores} Core · ${vm.ramMb} MB RAM · Rotation: ${vm.sensors?.rotation || 'portrait'}`,
+        };
+      case 'root-status':
+        return {
+          output: `Root mode: ${vm.rootPolicy.mode} | Image support: ${vm.rootPolicy.supportedByImage ? 'yes' : 'no'} | Apps: ${vm.rootPolicy.apps.length}`,
+        };
+      case 'sensors':
+        return {
+          output: `Rotation=${vm.sensors?.rotation} | Accel=(${vm.sensors?.accelX}, ${vm.sensors?.accelY}, ${vm.sensors?.accelZ}) | Orient=(${vm.sensors?.orientationAzimuth}°, ${vm.sensors?.orientationPitch}°, ${vm.sensors?.orientationRoll}°)`,
+        };
+      case 'storage':
+        return {
+          output: `Đường dẫn: /storage/emulated/0 | Đã dùng: ${vm.storageUsedBytes} bytes`,
+        };
+      case 'ping':
+        return {
+          output: `pong · ${vm.displayId} · WebSocket ${vm.wsStreamPath} · ${new Date().toISOString()}`,
+        };
+      default:
+        return {
+          output: `Lệnh không được hỗ trợ: "${commandRaw.trim()}". Nhập "help" để xem danh sách.`,
+        };
+    }
+  }
+}
+
+export const vmManager = new VmManager();

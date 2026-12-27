@@ -1,0 +1,6 @@
+{
+  "name": "Moon Studio CloudPhone",
+  "description": "Nền tảng điện thoại Android 15 trên trình duyệt, vận hành bằng QEMU và quản lý máy ảo toàn diện thuộc hệ sinh thái Moon Studio.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

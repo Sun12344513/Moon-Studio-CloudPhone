@@ -1,0 +1,25 @@
+{
+  "id": "/",
+  "name": "Moon Studio CloudPhone",
+  "short_name": "MoonPhone",
+  "description": "Nền tảng điện thoại Android 15 trên trình duyệt thuộc hệ sinh thái Moon Studio.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0B0F17",
+  "theme_color": "#0A66FF",
+  "icons": [
+    {
+      "src": "/moon-logo.jpg",
+      "sizes": "192x192",
+      "type": "image/jpeg",
+      "purpose": "any"
+    },
+    {
+      "src": "/moon-logo.jpg",
+      "sizes": "512x512",
+      "type": "image/jpeg",
+      "purpose": "any"
+    }
+  ]
+}

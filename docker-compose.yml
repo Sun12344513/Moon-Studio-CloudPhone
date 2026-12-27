@@ -1,0 +1,28 @@
+services:
+  moon-cloudphone:
+    build: .
+    container_name: moon-studio-cloudphone
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      - NODE_ENV=production
+      - DATA_DIR=/app/data
+      - ANDROID_IMAGES_DIR=/app/data/images
+      - QEMU_RUNTIME_DIR=/app/data/runtime
+      - ENABLE_KVM=auto
+    volumes:
+      - ./data:/app/data
+    # NO KVM required: TCG software emulation works by default on any VPS/container/server.
+    # If your Linux host supports /dev/kvm and you want optional hardware acceleration,
+    # uncomment the two lines below:
+    # devices:
+    #   - /dev/kvm:/dev/kvm
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:3000/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3

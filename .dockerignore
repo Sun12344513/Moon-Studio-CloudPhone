@@ -1,0 +1,21 @@
+# Dependencies & build artifacts
+node_modules
+dist
+dist-server
+
+# Persistent user/VM data (mounted as volume at runtime)
+data
+
+# Environment secrets
+.env
+.env.local
+.env.*.local
+
+# VCS & local tooling
+.git
+.gitignore
+.playwright-cli
+.aistudio
+*.log
+npm-debug.log*
+bun.lockb.tmp

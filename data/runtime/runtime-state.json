@@ -1,0 +1,5 @@
+{
+  "autoAttempted": true,
+  "lastPhase": "Installation Failed",
+  "lastError": "Hosting hiện tại không có quyền root/Docker để tự cài QEMU. Hãy triển khai bằng Dockerfile (đã cài sẵn QEMU TCG) để chạy máy ảo thật."
+}

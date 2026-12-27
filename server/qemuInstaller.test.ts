@@ -1,0 +1,164 @@
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { isLikelyValidDiskImageFile } from './hostProbe.js';
+import {
+  ORDERED_SETUP_STEP_DEFS,
+  computeSetupProgressPercent,
+  createInitialSetupSteps,
+  isSafeDownloadUrl,
+  qemuInstaller,
+  sanitizeSetupStateForRole,
+  verifySha256IfProvided,
+} from './qemuInstaller.js';
+
+test('isSafeDownloadUrl allows HTTPS public hosts and blocks HTTP, loopback, RFC1918, and metadata URLs', () => {
+  assert.equal(isSafeDownloadUrl('https://github.com/example/qemu/releases/download/v1/qemu.tar.xz'), true);
+  assert.equal(isSafeDownloadUrl('https://dl.google.com/android/image.zip'), true);
+  assert.equal(isSafeDownloadUrl('http://github.com/example/qemu.tar.xz'), false);
+  assert.equal(isSafeDownloadUrl('https://127.0.0.1/image.img'), false);
+  assert.equal(isSafeDownloadUrl('https://192.168.1.50/image.img'), false);
+  assert.equal(isSafeDownloadUrl('https://169.254.169.254/latest/meta-data'), false);
+  assert.equal(isSafeDownloadUrl('file:///etc/passwd'), false);
+});
+
+test('verifySha256IfProvided verifies exact SHA-256 checksums and rejects mismatches/bad format', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'moon-sha-'));
+  const file = path.join(tmpDir, 'sample.bin');
+  const content = Buffer.from('moon-studio-cloudphone-checksum-test');
+  fs.writeFileSync(file, content);
+  const expected = crypto.createHash('sha256').update(content).digest('hex');
+
+  try {
+    const noCheck = await verifySha256IfProvided(file, undefined);
+    assert.equal(noCheck.ok, true);
+    assert.equal(noCheck.actual, expected);
+
+    const match = await verifySha256IfProvided(file, expected);
+    assert.equal(match.ok, true);
+
+    const mismatch = await verifySha256IfProvided(file, '0'.repeat(64));
+    assert.equal(mismatch.ok, false);
+    assert.ok(mismatch.error?.includes('SHA-256'));
+
+    const invalid = await verifySha256IfProvided(file, 'not-a-sha');
+    assert.equal(invalid.ok, false);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('isLikelyValidDiskImageFile rejects empty, tiny, or HTML error files and accepts binary >= 1MB', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'moon-img-'));
+  try {
+    const emptyFile = path.join(tmpDir, 'empty.img');
+    fs.writeFileSync(emptyFile, Buffer.alloc(0));
+    assert.equal(isLikelyValidDiskImageFile(emptyFile), false);
+
+    const htmlFile = path.join(tmpDir, 'bad.img');
+    const htmlBuf = Buffer.concat([Buffer.from('<!DOCTYPE html><html>error</html>'), Buffer.alloc(2 * 1024 * 1024)]);
+    fs.writeFileSync(htmlFile, htmlBuf);
+    assert.equal(isLikelyValidDiskImageFile(htmlFile), false);
+
+    const goodFile = path.join(tmpDir, 'good.img');
+    const goodBuf = Buffer.alloc(2 * 1024 * 1024, 0xaa);
+    fs.writeFileSync(goodFile, goodBuf);
+    assert.equal(isLikelyValidDiskImageFile(goodFile), true);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('qemuInstaller exposes valid state shape and locks duplicate concurrent startSetup calls', async () => {
+  const s1 = qemuInstaller.startSetup();
+  const s2 = qemuInstaller.startSetup();
+  assert.equal(s1.running, true);
+  assert.equal(s2.running, true);
+  assert.equal(s1.startedAt, s2.startedAt);
+  // Wait briefly for container inspection to settle
+  await new Promise((r) => setTimeout(r, 1200));
+  const after = qemuInstaller.getState();
+  assert.ok(
+    [
+      'Checking Environment',
+      'Checking Docker',
+      'Checking QEMU',
+      'Downloading QEMU',
+      'Installing QEMU',
+      'Verifying QEMU',
+      'Downloading Android Image',
+      'Downloading Android 15 Image',
+      'Configuring Runtime',
+      'Ready',
+      'Installation Failed',
+    ].includes(after.phase),
+  );
+  assert.equal(after.steps.length, 9);
+  assert.equal(after.bytesDownloaded, null);
+});
+
+test('ORDERED_SETUP_STEP_DEFS defines the exact 9 ordered setup steps', () => {
+  assert.deepEqual(
+    ORDERED_SETUP_STEP_DEFS.map((s) => s.label),
+    [
+      'Checking Environment',
+      'Checking Docker',
+      'Checking QEMU',
+      'Downloading QEMU',
+      'Installing QEMU',
+      'Verifying QEMU',
+      'Downloading Android Image',
+      'Configuring Runtime',
+      'Ready',
+    ],
+  );
+});
+
+test('computeSetupProgressPercent counts completed, skipped, and running download progress', () => {
+  const steps = createInitialSetupSteps();
+  assert.equal(computeSetupProgressPercent(steps, null, null), 0);
+
+  steps[0].status = 'completed';
+  steps[1].status = 'skipped';
+  steps[2].status = 'completed';
+  assert.equal(computeSetupProgressPercent(steps, null, null), 33);
+
+  steps[3].status = 'running';
+  const withDownload = computeSetupProgressPercent(steps, 50, 100);
+  assert.ok(withDownload > 33 && withDownload < 45);
+
+  for (const s of steps) s.status = 'completed';
+  assert.equal(computeSetupProgressPercent(steps, null, null), 100);
+});
+
+test('sanitizeSetupStateForRole redacts paths, env vars, and commands for regular users', () => {
+  const raw = {
+    ...qemuInstaller.getState(),
+    phase: 'Installation Failed' as const,
+    runtimeDir: '/app/data/runtime',
+    hasPrivileges: true,
+    recommendedCommand: 'sudo apt-get install -y qemu-system-x86',
+    adminDetails: 'Missing QEMU_BINARY_URL and ANDROID_IMAGE_URL in /app/data/images',
+    hostingGuidance: 'Run docker compose up -d --build',
+    lastError: 'Missing QEMU_BINARY_URL at /app/data/runtime',
+    logs: [{ timestamp: new Date().toISOString(), level: 'error' as const, message: 'Internal /app/data leak' }],
+  };
+
+  const userView = sanitizeSetupStateForRole(raw, false);
+  assert.equal(userView.runtimeDir, '');
+  assert.equal(userView.hasPrivileges, false);
+  assert.equal(userView.recommendedCommand, null);
+  assert.equal(userView.adminDetails, null);
+  assert.equal(userView.hostingGuidance, null);
+  assert.equal(userView.logs.length, 0);
+  assert.ok(!String(userView.lastError).includes('QEMU_BINARY_URL'));
+  assert.ok(!String(userView.lastError).includes('/app/data'));
+
+  const adminView = sanitizeSetupStateForRole(raw, true);
+  assert.equal(adminView.runtimeDir, '/app/data/runtime');
+  assert.equal(adminView.recommendedCommand, raw.recommendedCommand);
+  assert.equal(adminView.logs.length, 1);
+});

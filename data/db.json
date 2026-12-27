@@ -1,0 +1,457 @@
+{
+  "version": 4,
+  "users": [
+    {
+      "id": "usr_admin_ea249988",
+      "email": "thienan291006@gmail.com",
+      "emailNormalized": "thienan291006@gmail.com",
+      "emailVerified": true,
+      "displayName": "Moon Admin",
+      "username": "MoonAdmin",
+      "usernameNormalized": "moonadmin",
+      "avatarUrl": null,
+      "passwordHash": "cd5b02dc667c0ff71baf9b45a6fb8373:ba807e3a6189b7bd2b8cb3a52e3e0bc00dcd1f9c7a2b97463eec6b6c282ee0789edb6a747030b0bdd308c67ff05fd58004cad12cb6493b8fd36ddacd92ee954c",
+      "role": "admin",
+      "suspended": false,
+      "vmQuota": 10,
+      "maxCpuPerVm": 8,
+      "maxRamMbPerVm": 16384,
+      "createdAt": "2026-12-27T10:47:32.209Z",
+      "guestExpiresAt": null,
+      "notificationPrefs": {
+        "vmLifecycle": true,
+        "apkAndFiles": true,
+        "supportReplies": true,
+        "systemBroadcasts": true,
+        "guestExpiry": true,
+        "pushEnabled": false
+      },
+      "preferences": {
+        "language": "vi",
+        "theme": "system",
+        "timezone": "Asia/Ho_Chi_Minh",
+        "localKeyboardDefault": false,
+        "localKeyboardGlobal": false
+      },
+      "onboarding": {
+        "completed": true,
+        "languageSelected": true,
+        "themeSelected": true,
+        "termsAccepted": true,
+        "termsVersionAccepted": "1.0.0",
+        "termsAcceptedAt": "2026-12-27T10:47:32.209Z"
+      }
+    }
+  ],
+  "sessions": [
+    {
+      "id": "ses_bf5b8aa9-cf6",
+      "tokenHash": "7a60beca684594cc419306b2dd0936435ad2efb42830a4ac40ff94d8f93021f4",
+      "userId": "usr_admin_ea249988",
+      "createdAt": "2026-12-27T12:27:54.706Z",
+      "lastActiveAt": "2026-12-27T12:28:09.788Z",
+      "userAgent": "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36"
+    }
+  ],
+  "pushDevices": [],
+  "vms": [
+    {
+      "id": "ms-vm-3db2be62",
+      "displayId": "#MS-3JWCUM",
+      "ownerId": "usr_admin_ea249988",
+      "ownerUsername": "MoonAdmin",
+      "name": "Moon Pixel 01",
+      "androidVersion": "Android 15 (AOSP)",
+      "deviceProfile": "Pixel-style profile (1080×2400 @ 420dpi)",
+      "imageSourceLabel": "Android 15 AOSP (chưa gắn image)",
+      "cpuCores": 2,
+      "ramMb": 2048,
+      "diskGb": 16,
+      "status": "error",
+      "autoRestart": true,
+      "adbPort": 5556,
+      "vncPort": 5901,
+      "wsStreamPath": "/ws/vm/ms-vm-3db2be62",
+      "pid": null,
+      "startedAt": null,
+      "uptimeSeconds": 0,
+      "lastError": "Không thể khởi động CloudPhone. Vui lòng thử lại hoặc liên hệ hỗ trợ.",
+      "lastErrorCode": "MS-VM-001",
+      "cpuUsagePercent": null,
+      "ramUsageMb": null,
+      "createdAt": "2026-12-27T12:28:04.931Z",
+      "updatedAt": "2026-12-27T12:28:09.568Z",
+      "autoInstallApk": false,
+      "storageUsedBytes": 0,
+      "runtimeMode": "unavailable",
+      "runtimeNotice": "Không thể khởi động CloudPhone. Vui lòng thử lại hoặc liên hệ hỗ trợ.",
+      "sensors": {
+        "rotation": "portrait",
+        "accelX": 0,
+        "accelY": 9.8,
+        "accelZ": 0,
+        "orientationAzimuth": 0,
+        "orientationPitch": 0,
+        "orientationRoll": 0,
+        "lastShakeAt": null,
+        "lastVibrateAt": null
+      },
+      "network": {
+        "enabled": false,
+        "currentProxyId": null,
+        "currentIp": null,
+        "currentPort": null,
+        "currentProtocol": null,
+        "currentCountry": null,
+        "currentProvider": null,
+        "status": "Unassigned",
+        "latencyMs": null,
+        "latencyThresholdMs": 1500,
+        "lastCheckedAt": null,
+        "lastErrorCode": null,
+        "lastErrorDetail": null,
+        "consecutiveFailures": 0,
+        "userKeptCurrent": false,
+        "keepCurrentReason": null,
+        "outboundVerified": false,
+        "outboundIp": null,
+        "lastAlertSentAt": null,
+        "fallbackToHostBlocked": true,
+        "internetMayBeBlocked": false,
+        "expiresAt": null,
+        "appliedConfigPath": null
+      },
+      "rootPolicy": {
+        "mode": "off",
+        "supportedByImage": false,
+        "supportNote": "Chính sách Root đã được lưu sẵn trong cấu hình máy ảo và sẽ áp dụng khi khởi động trên image hỗ trợ Root.",
+        "apps": [
+          {
+            "packageName": "com.termux",
+            "appLabel": "Termux",
+            "allowed": false,
+            "updatedAt": "2026-12-27T12:28:04.931Z",
+            "updatedBy": "MoonAdmin"
+          },
+          {
+            "packageName": "com.topjohnwu.magisk",
+            "appLabel": "Manager Utility",
+            "allowed": false,
+            "updatedAt": "2026-12-27T12:28:04.931Z",
+            "updatedBy": "MoonAdmin"
+          }
+        ],
+        "history": [
+          {
+            "id": "rh_14a1e086",
+            "action": "mode_change",
+            "detail": "[#MS-3JWCUM] Khởi tạo máy ảo với chế độ Root OFF.",
+            "timestamp": "2026-12-27T12:28:04.931Z",
+            "actor": "MoonAdmin"
+          }
+        ]
+      }
+    }
+  ],
+  "tickets": [],
+  "notifications": [
+    {
+      "id": "ntf_ddabb389-72d",
+      "userId": "usr_admin_ea249988",
+      "category": "vm",
+      "title": "Moon Studio",
+      "message": "Xin chào, đây là tin nhắn hệ thống: Máy ảo \"#MS-3JWCUM\" của bạn đã gặp lỗi và không thể khởi động. Bạn muốn được hỗ trợ?",
+      "vmId": "ms-vm-3db2be62",
+      "vmDisplayId": "#MS-3JWCUM",
+      "actionKind": "support",
+      "actionLabel": "Tạo vé hỗ trợ ngay",
+      "proxyWarning": null,
+      "read": false,
+      "createdAt": "2026-12-27T12:28:09.566Z",
+      "linkView": "support"
+    },
+    {
+      "id": "ntf_29a6dcb7-b7e",
+      "userId": "usr_admin_ea249988",
+      "category": "vm",
+      "title": "CloudPhone Created Successfully!",
+      "message": "CloudPhone của bạn đã được tạo thành công!\n\nMachine: Moon Pixel 01\nMachine ID: #MS-3JWCUM\nCPU: 2 Cores\nRAM: 2048 MB\n\nCloudPhone của bạn đã sẵn sàng để khởi động.",
+      "vmId": "ms-vm-3db2be62",
+      "vmDisplayId": "#MS-3JWCUM",
+      "actionKind": "open_vm",
+      "actionLabel": "Mở máy ngay",
+      "proxyWarning": null,
+      "read": false,
+      "createdAt": "2026-12-27T12:28:04.934Z",
+      "linkView": "vm"
+    }
+  ],
+  "apkJobs": [],
+  "systemErrors": [
+    {
+      "id": "err_678f29c1-bb4",
+      "errorCode": "MS-VM-001",
+      "name": "Error",
+      "message": "Không tìm thấy trình thực thi QEMU (qemu-system-x86_64 hoặc qemu-system-aarch64) trên môi trường hiện tại.",
+      "cause": "vm_start_preflight",
+      "stack": "Error: Không tìm thấy trình thực thi QEMU (qemu-system-x86_64 hoặc qemu-system-aarch64) trên môi trường hiện tại.\n    at VmManager.startVm (/app/applet/server/vmManager.ts:304:25)\n    at <anonymous> (/app/applet/server.ts:964:39)\n    at Layer.handle [as handle_request] (/app/applet/node_modules/express/lib/router/layer.js:95:5)\n    at next (/app/applet/node_modules/express/lib/router/route.js:149:13)\n    at requireAuth (/app/applet/server/auth.ts:196:3)\n    at Layer.handle [as handle_request] (/app/applet/node_modules/express/lib/router/layer.js:95:5)\n    at next (/app/applet/node_modules/express/lib/router/route.js:149:13)\n    at Route.dispatch (/app/applet/node_modules/express/lib/router/route.js:119:3)\n    at Layer.handle [as handle_request] (/app/applet/node_modules/express/lib/router/layer.js:95:5)\n    at /app/applet/node_modules/express/lib/router/index.js:284:15",
+      "vmId": "ms-vm-3db2be62",
+      "vmDisplayId": "#MS-3JWCUM",
+      "task": "vm_start_preflight",
+      "userId": "usr_admin_ea249988",
+      "timestamp": "2026-12-27T12:28:09.566Z"
+    }
+  ],
+  "logsByVm": {
+    "ms-vm-3db2be62": [
+      {
+        "id": "log_521e7e15-d59",
+        "vmId": "ms-vm-3db2be62",
+        "source": "event",
+        "level": "info",
+        "message": "[#MS-3JWCUM] Đã tạo máy ảo \"Moon Pixel 01\".",
+        "timestamp": "2026-12-27T12:28:04.933Z"
+      },
+      {
+        "id": "log_c2991641-0f5",
+        "vmId": "ms-vm-3db2be62",
+        "source": "system",
+        "level": "info",
+        "message": "[#MS-3JWCUM] Cấu hình: 2 vCPU, 2048 MB RAM, 16 GB Disk · Pixel-style profile (1080×2400 @ 420dpi).",
+        "timestamp": "2026-12-27T12:28:04.933Z"
+      },
+      {
+        "id": "log_be7131e1-25c",
+        "vmId": "ms-vm-3db2be62",
+        "source": "boot",
+        "level": "info",
+        "message": "[#MS-3JWCUM] Nhận diện môi trường & lựa chọn runtime tương thích (ưu tiên NO KVM / TCG)...",
+        "timestamp": "2026-12-27T12:28:09.112Z"
+      },
+      {
+        "id": "log_791a5eeb-74f",
+        "vmId": "ms-vm-3db2be62",
+        "source": "qemu",
+        "level": "warn",
+        "message": "[#MS-3JWCUM] QEMU=MISSING, TCG(NO KVM)=MISSING, KVM(optional)=NOT_PRESENT, Image=MISSING.",
+        "timestamp": "2026-12-27T12:28:09.545Z"
+      },
+      {
+        "id": "log_cbaf1609-37a",
+        "vmId": "ms-vm-3db2be62",
+        "source": "qemu",
+        "level": "error",
+        "message": "[#MS-3JWCUM] [MS-VM-001] Không tìm thấy trình thực thi QEMU (qemu-system-x86_64 hoặc qemu-system-aarch64) trên môi trường hiện tại.",
+        "timestamp": "2026-12-27T12:28:09.566Z"
+      },
+      {
+        "id": "log_8887db63-853",
+        "vmId": "ms-vm-3db2be62",
+        "source": "event",
+        "level": "debug",
+        "message": "[#MS-3JWCUM] Điều khiển (pointer_down #p21) ghi nhận trên kênh WebSocket.",
+        "timestamp": "2026-12-27T12:28:15.415Z"
+      },
+      {
+        "id": "log_87fad4c3-684",
+        "vmId": "ms-vm-3db2be62",
+        "source": "event",
+        "level": "debug",
+        "message": "[#MS-3JWCUM] Điều khiển (pointer_down #p22) ghi nhận trên kênh WebSocket.",
+        "timestamp": "2026-12-27T12:28:15.818Z"
+      },
+      {
+        "id": "log_5f2098cc-0e1",
+        "vmId": "ms-vm-3db2be62",
+        "source": "event",
+        "level": "debug",
+        "message": "[#MS-3JWCUM] Điều khiển (pinch) ghi nhận trên kênh WebSocket.",
+        "timestamp": "2026-12-27T12:28:16.636Z"
+      },
+      {
+        "id": "log_92b1d8ad-867",
+        "vmId": "ms-vm-3db2be62",
+        "source": "event",
+        "level": "debug",
+        "message": "[#MS-3JWCUM] Điều khiển (pointer_down #p23) ghi nhận trên kênh WebSocket.",
+        "timestamp": "2026-12-27T12:28:17.098Z"
+      },
+      {
+        "id": "log_f4dbb100-2d1",
+        "vmId": "ms-vm-3db2be62",
+        "source": "event",
+        "level": "debug",
+        "message": "[#MS-3JWCUM] Điều khiển (pointer_down #p24) ghi nhận trên kênh WebSocket.",
+        "timestamp": "2026-12-27T12:28:18.368Z"
+      },
+      {
+        "id": "log_78cdd0fa-d36",
+        "vmId": "ms-vm-3db2be62",
+        "source": "event",
+        "level": "debug",
+        "message": "[#MS-3JWCUM] Điều khiển (pointer_up #p21) ghi nhận trên kênh WebSocket.",
+        "timestamp": "2026-12-27T12:28:29.936Z"
+      },
+      {
+        "id": "log_80eaceb3-f74",
+        "vmId": "ms-vm-3db2be62",
+        "source": "event",
+        "level": "debug",
+        "message": "[#MS-3JWCUM] Điều khiển (tap #p21) ghi nhận trên kênh WebSocket.",
+        "timestamp": "2026-12-27T12:28:30.375Z"
+      },
+      {
+        "id": "log_718355ab-db2",
+        "vmId": "ms-vm-3db2be62",
+        "source": "event",
+        "level": "debug",
+        "message": "[#MS-3JWCUM] Điều khiển (pointer_up #p23) ghi nhận trên kênh WebSocket.",
+        "timestamp": "2026-12-27T12:28:33.319Z"
+      },
+      {
+        "id": "log_e55f7e42-e4c",
+        "vmId": "ms-vm-3db2be62",
+        "source": "event",
+        "level": "debug",
+        "message": "[#MS-3JWCUM] Điều khiển (tap #p23) ghi nhận trên kênh WebSocket.",
+        "timestamp": "2026-12-27T12:28:33.731Z"
+      },
+      {
+        "id": "log_70ce795a-aa1",
+        "vmId": "ms-vm-3db2be62",
+        "source": "event",
+        "level": "debug",
+        "message": "[#MS-3JWCUM] Điều khiển (pinch) ghi nhận trên kênh WebSocket.",
+        "timestamp": "2026-12-27T12:28:34.589Z"
+      },
+      {
+        "id": "log_c9078eda-388",
+        "vmId": "ms-vm-3db2be62",
+        "source": "event",
+        "level": "debug",
+        "message": "[#MS-3JWCUM] Điều khiển (pinch) ghi nhận trên kênh WebSocket.",
+        "timestamp": "2026-12-27T12:28:35.406Z"
+      },
+      {
+        "id": "log_4c9b33ad-987",
+        "vmId": "ms-vm-3db2be62",
+        "source": "event",
+        "level": "debug",
+        "message": "[#MS-3JWCUM] Điều khiển (pointer_up #p22) ghi nhận trên kênh WebSocket.",
+        "timestamp": "2026-12-27T12:28:35.827Z"
+      },
+      {
+        "id": "log_f906d382-f6d",
+        "vmId": "ms-vm-3db2be62",
+        "source": "event",
+        "level": "debug",
+        "message": "[#MS-3JWCUM] Điều khiển (tap #p22) ghi nhận trên kênh WebSocket.",
+        "timestamp": "2026-12-27T12:28:36.248Z"
+      },
+      {
+        "id": "log_64f0db7a-7e8",
+        "vmId": "ms-vm-3db2be62",
+        "source": "event",
+        "level": "debug",
+        "message": "[#MS-3JWCUM] Điều khiển (pointer_up #p24) ghi nhận trên kênh WebSocket.",
+        "timestamp": "2026-12-27T12:28:36.653Z"
+      },
+      {
+        "id": "log_d84a00fa-c61",
+        "vmId": "ms-vm-3db2be62",
+        "source": "event",
+        "level": "debug",
+        "message": "[#MS-3JWCUM] Điều khiển (swipe #p24) ghi nhận trên kênh WebSocket.",
+        "timestamp": "2026-12-27T12:28:37.065Z"
+      }
+    ]
+  },
+  "proxyPool": [],
+  "proxySecretsByVm": {},
+  "proxyProviderConfig": {
+    "mode": "proxyscrape_free",
+    "providerName": "ProxyScrape",
+    "apiToken": null,
+    "subAccountId": "",
+    "protocol": "all",
+    "country": "all",
+    "customApiUrl": "",
+    "enabled": true,
+    "lastTestedAt": null,
+    "lastTestOk": null,
+    "lastTestMessage": null
+  },
+  "networkHistory": [],
+  "abuseIncidents": [],
+  "appeals": [],
+  "adminAuditLogs": [],
+  "adminConfig": {
+    "claimed": true,
+    "claimedEmail": "thienan291006@gmail.com",
+    "claimedAt": "2026-12-27T10:47:32.210Z"
+  },
+  "terms": {
+    "version": "1.1.0",
+    "updatedAt": "2026-12-27T00:00:00.000Z",
+    "title": "Điều khoản & Chính sách Moon Studio CloudPhone",
+    "sections": [
+      {
+        "id": "terms-of-use",
+        "title": "1. Điều khoản sử dụng & Hành vi bị nghiêm cấm",
+        "body": "Khi tạo tài khoản và sử dụng Moon Studio CloudPhone, bạn đồng ý tuân thủ pháp luật hiện hành và không thực hiện bất kỳ hành vi nào sau đây:\n• Đào tiền điện tử (crypto mining) hoặc chạy tác vụ gây tiêu hao tài nguyên bất thường.\n• Tạo tài khoản ảo hàng loạt hoặc gian lận giới hạn quota.\n• Quét cổng (port scanning), quét mạng trái phép hoặc tấn công mạng (DDoS, khai thác lỗ hổng).\n• Phát tán mã độc, phần mềm gián điệp, phishing hoặc spam.\n• Gây quá tải hệ thống hoặc vượt quá giới hạn CPU, RAM, lưu trữ được cấp.\n• Thực hiện hành vi vi phạm pháp luật hoặc cố tình né tránh hệ thống chống lạm dụng của dịch vụ khác.\n\nLưu ý: Nền tảng không cấm việc cài đặt ứng dụng APK hợp pháp hoặc quản trị, kiểm thử Android thông thường trên CloudPhone của bạn."
+      },
+      {
+        "id": "privacy",
+        "title": "2. Chính sách quyền riêng tư",
+        "body": "Chúng tôi chỉ thu thập thông tin cần thiết để vận hành tài khoản và dịch vụ: tên hiển thị, tên @, địa chỉ Gmail (nếu bạn liên kết), nhật ký kỹ thuật máy ảo và trạng thái phiên đăng nhập. Mật khẩu luôn được băm an toàn bằng salt ngẫu nhiên. Dữ liệu Camera và Microphone chỉ được truyền trực tiếp khi bạn chủ động cấp quyền và không được ghi âm hay lưu trữ ngoài mục đích sử dụng trực tiếp."
+      },
+      {
+        "id": "data-storage",
+        "title": "3. Chính sách lưu trữ dữ liệu",
+        "body": "Mỗi máy CloudPhone có vùng lưu trữ tệp riêng được cô lập. Dữ liệu có thể bị ảnh hưởng khi máy chủ gặp sự cố nếu chưa có bản sao lưu. Bạn nên chủ động tải về các tệp quan trọng."
+      },
+      {
+        "id": "guest-policy",
+        "title": "4. Chính sách tài khoản khách",
+        "body": "Người dùng có thể tạo tài khoản khách mà không liên kết email. Tài khoản khách chưa liên kết Gmail sau 30 ngày có thể bị tự động xóa cùng toàn bộ dữ liệu và máy ảo thuộc tài khoản đó. Bạn có thể liên kết Gmail bất kỳ lúc nào tại Cài đặt → Bảo mật → Liên kết Gmail."
+      },
+      {
+        "id": "account-deletion",
+        "title": "5. Chính sách xóa tài khoản",
+        "body": "Bạn có quyền tự xóa tài khoản trong Cài đặt → Tài khoản sau khi xác nhận mật khẩu. Khi xóa, toàn bộ máy ảo, tệp lưu trữ, nhật ký và phiên đăng nhập liên quan sẽ bị xóa vĩnh viễn."
+      },
+      {
+        "id": "cloudphone-policy",
+        "title": "6. Chính sách CloudPhone & Android",
+        "body": "Moon Studio CloudPhone cung cấp máy điện thoại Android 15 (AOSP) với hồ sơ hiển thị phong cách Google Pixel. Chúng tôi không quảng cáo hoặc tuyên bố đây là firmware Google Pixel độc quyền chính thức."
+      },
+      {
+        "id": "resource-policy",
+        "title": "7. Chính sách sử dụng tài nguyên",
+        "body": "Mỗi tài khoản mặc định được tạo tối đa 3 máy CloudPhone với giới hạn CPU, RAM và dung lượng ổ đĩa do hệ thống quy định nhằm đảm bảo tính ổn định chung. Quản trị viên có thể điều chỉnh giới hạn tài nguyên cho từng tài khoản khi cần thiết."
+      },
+      {
+        "id": "security-policy",
+        "title": "8. Chính sách bảo mật",
+        "body": "Người dùng chịu trách nhiệm bảo vệ mật khẩu và thiết bị đăng nhập của mình. Không chia sẻ phiên đăng nhập hoặc khóa bảo mật cho người khác. Nếu nghi ngờ truy cập trái phép, hãy đổi mật khẩu và đăng xuất khỏi các phiên khác trong Cài đặt → Bảo mật."
+      },
+      {
+        "id": "support-policy",
+        "title": "9. Chính sách hỗ trợ",
+        "body": "Yêu cầu hỗ trợ có thể gửi qua Support Ticket trực tiếp trên website hoặc qua email thienanaccphu12@gmail.com. Thời gian phản hồi email dự kiến khoảng 7–30 ngày và trong một số trường hợp có thể kéo dài đến 3 tháng (không phải cam kết cố định)."
+      },
+      {
+        "id": "root-apk-policy",
+        "title": "10. Quy định sử dụng Root và APK",
+        "body": "Bạn hoàn toàn chịu trách nhiệm đối với mọi tệp APK, ứng dụng và dữ liệu cài đặt trên CloudPhone của mình. Hệ thống tự kiểm tra cấu trúc tệp APK hợp lệ và từ chối tệp Windows EXE ngụy trang để bảo vệ máy ảo."
+      },
+      {
+        "id": "abuse-suspension-appeal",
+        "title": "11. Phát hiện lạm dụng, Tạm khóa & Kháng cáo",
+        "body": "Moon Studio không tự động kết luận vi phạm chỉ dựa trên một dấu hiệu đơn lẻ. Mọi quyết định xử lý vi phạm đều cần bằng chứng và nhật ký ghi nhận rõ ràng.\n\nCác mức tạm khóa tài khoản có thể áp dụng: 24 giờ, 48 giờ, 72 giờ, 7 ngày, 15 ngày hoặc 30 ngày.\n\nQuyền kháng cáo: Nếu tài khoản của bạn bị tạm khóa và bạn cho rằng có nhầm lẫn, bạn có quyền gửi đơn kháng cáo trực tiếp ngay tại màn hình đăng nhập hoặc qua email thienanaccphu12@gmail.com kèm mã tài khoản và giải thích chi tiết. Quản trị viên sẽ xem xét bằng chứng và phản hồi kết quả."
+      }
+    ]
+  },
+  "ticketCounter": 1000,
+  "vmCounter": 1
+}

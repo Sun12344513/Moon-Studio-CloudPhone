@@ -1,0 +1,1211 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Camera,
+  CameraOff,
+  ChevronLeft,
+  Circle,
+  Keyboard,
+  LifeBuoy,
+  Maximize2,
+  Mic,
+  MicOff,
+  Minimize2,
+  Power,
+  RotateCw,
+  Smartphone,
+  Square,
+  Vibrate,
+  Volume1,
+  Volume2,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
+import type { RotationMode, VmInstance } from '../shared/types';
+import { isEditableElementTag } from '../shared/validation';
+
+export interface StreamInputPayload {
+  type:
+    | 'tap'
+    | 'double_tap'
+    | 'long_press'
+    | 'swipe'
+    | 'pinch'
+    | 'pointer_down'
+    | 'pointer_move'
+    | 'pointer_up'
+    | 'key'
+    | 'text';
+  pointerId?: number;
+  x?: number;
+  y?: number;
+  x2?: number;
+  y2?: number;
+  scale?: number;
+  key?: string;
+  text?: string;
+}
+
+export interface SensorCommandPayload {
+  action: 'shake' | 'multi_shake' | 'vibrate' | 'accelerometer' | 'orientation';
+  count?: number;
+  intensity?: number;
+  intervalMs?: number;
+  durationMs?: number;
+  repeat?: number;
+  x?: number;
+  y?: number;
+  z?: number;
+  azimuth?: number;
+  pitch?: number;
+  roll?: number;
+}
+
+interface VmStreamPaneProps {
+  vm: VmInstance;
+  wsConnected: boolean;
+  localKeyboardDefault?: boolean;
+  localKeyboardGlobalDefault?: boolean;
+  onSendInput: (payload: StreamInputPayload) => void;
+  onSendRotation: (rotation: RotationMode) => void;
+  onSendSensor: (sensor: SensorCommandPayload) => void;
+  onCreateSupportForVm?: (displayId: string) => void;
+  lastAckMessage: string | null;
+}
+
+type MediaState = 'idle' | 'requesting' | 'active' | 'denied' | 'unsupported' | 'error';
+
+interface ActivePointer {
+  x: number;
+  y: number;
+  nx: number; // 0..100 for overlay indicator
+  ny: number;
+  downAt: number;
+}
+
+export function VmStreamPane({
+  vm,
+  wsConnected,
+  localKeyboardDefault = false,
+  localKeyboardGlobalDefault = false,
+  onSendInput,
+  onSendRotation,
+  onSendSensor,
+  onCreateSupportForVm,
+  lastAckMessage,
+}: VmStreamPaneProps) {
+  const [zoom, setZoom] = useState(1);
+  const [quality, setQuality] = useState<'auto' | 'high' | 'balanced' | 'saver'>('auto');
+  const [fullscreen, setFullscreen] = useState(false);
+  const [rotation, setRotation] = useState<RotationMode>(vm.sensors?.rotation || 'portrait');
+  const [shaking, setShaking] = useState(false);
+
+  // Multi-touch tracking
+  const pointersRef = useRef<Map<number, ActivePointer>>(new Map());
+  const [visiblePointers, setVisiblePointers] = useState<Array<{ id: number; nx: number; ny: number }>>([]);
+  const lastTapRef = useRef<{ time: number; x: number; y: number } | null>(null);
+  const longPressTimerRef = useRef<number | null>(null);
+  const pinchBaseDistRef = useRef<number | null>(null);
+  const [lastCoords, setLastCoords] = useState<string | null>(null);
+
+  // Local keyboard state (lives in Right Control Rail + transparent IME bridge)
+  const [kbdEnabled, setKbdEnabled] = useState(localKeyboardDefault);
+  const [kbdGlobal, setKbdGlobal] = useState(localKeyboardGlobalDefault);
+  const [screenFocused, setScreenFocused] = useState(false);
+  const [lastKeyLabel, setLastKeyLabel] = useState<string | null>(null);
+  const imeRef = useRef<HTMLTextAreaElement | null>(null);
+  const composingRef = useRef(false);
+
+  // Expanded Shake & Vibration state
+  const [shakeCountInput, setShakeCountInput] = useState(5);
+  const [shakeIntensity, setShakeIntensity] = useState(6);
+  const [shakeIntervalMs, setShakeIntervalMs] = useState(280);
+  const [shakeProgress, setShakeProgress] = useState<{ current: number; total: number } | null>(null);
+  const shakeTimerRef = useRef<number | null>(null);
+
+  const [vibrateDurationMs, setVibrateDurationMs] = useState(300);
+
+  // Sensors state
+  const [accelX, setAccelX] = useState(vm.sensors?.accelX ?? 0);
+  const [accelY, setAccelY] = useState(vm.sensors?.accelY ?? 9.8);
+  const [accelZ, setAccelZ] = useState(vm.sensors?.accelZ ?? 0);
+  const [azimuth, setAzimuth] = useState(vm.sensors?.orientationAzimuth ?? 0);
+  const [pitch, setPitch] = useState(vm.sensors?.orientationPitch ?? 0);
+  const [roll, setRoll] = useState(vm.sensors?.orientationRoll ?? 0);
+
+  // Camera & Mic passthrough (explicit permission only, zero recording/saving)
+  const [camState, setCamState] = useState<MediaState>('idle');
+  const [micState, setMicState] = useState<MediaState>('idle');
+  const [micLevel, setMicLevel] = useState(0);
+  const camStreamRef = useRef<MediaStream | null>(null);
+  const micStreamRef = useRef<MediaStream | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const micRafRef = useRef<number | null>(null);
+
+  const containerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (vm.sensors?.rotation) {
+      setRotation(vm.sensors.rotation);
+    }
+  }, [vm.sensors?.rotation]);
+
+  useEffect(() => {
+    const onFs = () => setFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', onFs);
+    return () => document.removeEventListener('fullscreenchange', onFs);
+  }, []);
+
+  // Cleanup camera & microphone tracks on unmount
+  const stopCamera = useCallback(() => {
+    if (camStreamRef.current) {
+      camStreamRef.current.getTracks().forEach((t) => t.stop());
+      camStreamRef.current = null;
+    }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
+    setCamState('idle');
+  }, []);
+
+  const stopMicrophone = useCallback(() => {
+    if (micRafRef.current) {
+      cancelAnimationFrame(micRafRef.current);
+      micRafRef.current = null;
+    }
+    if (audioCtxRef.current) {
+      void audioCtxRef.current.close().catch(() => {});
+      audioCtxRef.current = null;
+    }
+    if (micStreamRef.current) {
+      micStreamRef.current.getTracks().forEach((t) => t.stop());
+      micStreamRef.current = null;
+    }
+    setMicLevel(0);
+    setMicState('idle');
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      stopCamera();
+      stopMicrophone();
+      if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
+      if (shakeTimerRef.current) clearTimeout(shakeTimerRef.current);
+    };
+  }, [stopCamera, stopMicrophone]);
+
+  const toggleCamera = async () => {
+    if (camState === 'active' || camState === 'requesting') {
+      stopCamera();
+      return;
+    }
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      setCamState('unsupported');
+      return;
+    }
+    setCamState('requesting');
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+      camStreamRef.current = stream;
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+        await videoRef.current.play().catch(() => {});
+      }
+      setCamState('active');
+    } catch (err) {
+      const name = err instanceof Error ? err.name : '';
+      setCamState(name === 'NotAllowedError' || name === 'PermissionDeniedError' ? 'denied' : 'error');
+    }
+  };
+
+  const toggleMicrophone = async () => {
+    if (micState === 'active' || micState === 'requesting') {
+      stopMicrophone();
+      return;
+    }
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      setMicState('unsupported');
+      return;
+    }
+    setMicState('requesting');
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+      micStreamRef.current = stream;
+      setMicState('active');
+
+      const AudioCtor = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (AudioCtor) {
+        const ctx = new AudioCtor();
+        audioCtxRef.current = ctx;
+        const source = ctx.createMediaStreamSource(stream);
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 256;
+        source.connect(analyser);
+        const data = new Uint8Array(analyser.frequencyBinCount);
+        const tick = () => {
+          analyser.getByteFrequencyData(data);
+          const avg = data.reduce((sum, v) => sum + v, 0) / data.length;
+          setMicLevel(Math.min(100, Math.round((avg / 128) * 100)));
+          micRafRef.current = requestAnimationFrame(tick);
+        };
+        tick();
+      }
+    } catch (err) {
+      const name = err instanceof Error ? err.name : '';
+      setMicState(name === 'NotAllowedError' || name === 'PermissionDeniedError' ? 'denied' : 'error');
+    }
+  };
+
+  // Attach video stream after re-render when camState transitions to active
+  useEffect(() => {
+    if (camState === 'active' && videoRef.current && camStreamRef.current) {
+      if (videoRef.current.srcObject !== camStreamRef.current) {
+        videoRef.current.srcObject = camStreamRef.current;
+        void videoRef.current.play().catch(() => {});
+      }
+    }
+  }, [camState]);
+
+  // Local keyboard listener — strictly skips editable website fields and avoids duplicate IME sends
+  useEffect(() => {
+    if (!kbdEnabled) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const active = document.activeElement as HTMLElement | null;
+      const isImeBridge = active?.getAttribute('data-moon-ime') === 'true';
+      if (!isImeBridge && active && isEditableElementTag(active.tagName, active.isContentEditable)) {
+        return;
+      }
+      if (!kbdGlobal && !screenFocused && !isImeBridge) {
+        return;
+      }
+      if (e.isComposing || composingRef.current || e.key === 'Process') return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+      const specialMap: Record<string, string> = {
+        Backspace: 'backspace',
+        Delete: 'backspace',
+        Enter: 'enter',
+        Escape: 'back',
+        Tab: 'tab',
+        ' ': 'space',
+        ArrowUp: 'up',
+        ArrowDown: 'down',
+        ArrowLeft: 'left',
+        ArrowRight: 'right',
+      };
+
+      if (specialMap[e.key]) {
+        e.preventDefault();
+        setLastKeyLabel(e.key === ' ' ? 'Space' : e.key);
+        onSendInput({ type: 'key', key: specialMap[e.key] });
+      } else if (!isImeBridge && e.key.length === 1) {
+        // When IME textarea is focused, its onChange/compositionEnd handles text cleanly without double-send
+        e.preventDefault();
+        setLastKeyLabel(e.key);
+        onSendInput({ type: 'text', text: e.key });
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [kbdEnabled, kbdGlobal, screenFocused, onSendInput]);
+
+  const toggleFullscreen = async () => {
+    if (!containerRef.current) return;
+    if (!document.fullscreenElement) {
+      await containerRef.current.requestFullscreen?.();
+    } else {
+      await document.exitFullscreen?.();
+    }
+  };
+
+  const toAndroidCoords = (clientX: number, clientY: number, rect: DOMRect) => {
+    const nx = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+    const ny = Math.min(1, Math.max(0, (clientY - rect.top) / rect.height));
+    const isLand = rotation === 'landscape';
+    return {
+      x: Math.round(nx * (isLand ? 2400 : 1080)),
+      y: Math.round(ny * (isLand ? 1080 : 2400)),
+      nx: nx * 100,
+      ny: ny * 100,
+    };
+  };
+
+  const syncVisiblePointers = () => {
+    const arr: Array<{ id: number; nx: number; ny: number }> = [];
+    pointersRef.current.forEach((p, id) => {
+      arr.push({ id, nx: p.nx, ny: p.ny });
+    });
+    setVisiblePointers(arr);
+  };
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    setScreenFocused(true);
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    const rect = e.currentTarget.getBoundingClientRect();
+    const pt = toAndroidCoords(e.clientX, e.clientY, rect);
+    const now = Date.now();
+    pointersRef.current.set(e.pointerId, { ...pt, downAt: now });
+    syncVisiblePointers();
+
+    onSendInput({ type: 'pointer_down', pointerId: e.pointerId, x: pt.x, y: pt.y });
+
+    if (pointersRef.current.size === 1) {
+      if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = window.setTimeout(() => {
+        const cur = pointersRef.current.get(e.pointerId);
+        if (cur && pointersRef.current.size === 1) {
+          setLastCoords(`long_press (${cur.x}, ${cur.y})`);
+          onSendInput({ type: 'long_press', pointerId: e.pointerId, x: cur.x, y: cur.y });
+        }
+      }, 550);
+    } else if (pointersRef.current.size === 2) {
+      if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
+      const pts = Array.from(pointersRef.current.values());
+      pinchBaseDistRef.current = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+    }
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const start = pointersRef.current.get(e.pointerId);
+    if (!start) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const pt = toAndroidCoords(e.clientX, e.clientY, rect);
+    if (Math.hypot(pt.x - start.x, pt.y - start.y) > 25 && longPressTimerRef.current) {
+      clearTimeout(longPressTimerRef.current);
+    }
+    pointersRef.current.set(e.pointerId, { ...start, ...pt });
+    syncVisiblePointers();
+    onSendInput({ type: 'pointer_move', pointerId: e.pointerId, x: pt.x, y: pt.y });
+
+    if (pointersRef.current.size === 2 && pinchBaseDistRef.current) {
+      const pts = Array.from(pointersRef.current.values());
+      const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      const scale = Number((dist / Math.max(1, pinchBaseDistRef.current)).toFixed(2));
+      setLastCoords(`pinch ×${scale}`);
+      onSendInput({ type: 'pinch', scale, x: pts[0].x, y: pts[0].y, x2: pts[1].x, y2: pts[1].y });
+    }
+  };
+
+  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (longPressTimerRef.current) {
+      clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+    const start = pointersRef.current.get(e.pointerId);
+    pointersRef.current.delete(e.pointerId);
+    if (pointersRef.current.size < 2) {
+      pinchBaseDistRef.current = null;
+    }
+    syncVisiblePointers();
+    if (!start) return;
+
+    const rect = e.currentTarget.getBoundingClientRect();
+    const end = toAndroidCoords(e.clientX, e.clientY, rect);
+    onSendInput({ type: 'pointer_up', pointerId: e.pointerId, x: end.x, y: end.y });
+
+    const dist = Math.hypot(end.x - start.x, end.y - start.y);
+    const heldMs = Date.now() - start.downAt;
+    if (dist < 30 && heldMs < 550) {
+      const now = Date.now();
+      const prev = lastTapRef.current;
+      if (prev && now - prev.time < 320 && Math.hypot(end.x - prev.x, end.y - prev.y) < 60) {
+        setLastCoords(`double_tap (${end.x}, ${end.y})`);
+        onSendInput({ type: 'double_tap', pointerId: e.pointerId, x: end.x, y: end.y });
+        lastTapRef.current = null;
+      } else {
+        setLastCoords(`tap (${end.x}, ${end.y})`);
+        onSendInput({ type: 'tap', pointerId: e.pointerId, x: end.x, y: end.y });
+        lastTapRef.current = { time: now, x: end.x, y: end.y };
+      }
+      if (kbdEnabled) {
+        imeRef.current?.focus({ preventScroll: true });
+      }
+    } else if (dist >= 30) {
+      setLastCoords(`swipe (${start.x},${start.y}) → (${end.x},${end.y})`);
+      onSendInput({
+        type: 'swipe',
+        pointerId: e.pointerId,
+        x: start.x,
+        y: start.y,
+        x2: end.x,
+        y2: end.y,
+      });
+    }
+  };
+
+  const handleWheelPinch = (e: React.WheelEvent<HTMLDivElement>) => {
+    if (!e.ctrlKey) return;
+    e.preventDefault();
+    const scale = e.deltaY < 0 ? 1.15 : 0.87;
+    setLastCoords(`pinch ×${scale}`);
+    onSendInput({ type: 'pinch', scale });
+  };
+
+  const stopShakeSequence = useCallback(() => {
+    if (shakeTimerRef.current) {
+      clearTimeout(shakeTimerRef.current);
+      shakeTimerRef.current = null;
+    }
+    setShaking(false);
+    setShakeProgress(null);
+  }, []);
+
+  const triggerShakeSequence = (countRaw: number) => {
+    stopShakeSequence();
+    const total = Math.max(1, Math.min(50, Math.round(countRaw)));
+    const interval = Math.max(80, Math.min(5000, Math.round(shakeIntervalMs)));
+    setLastCoords(total > 1 ? `shake (×${total})` : 'shake (×1)');
+    onSendSensor({
+      action: total > 1 ? 'multi_shake' : 'shake',
+      count: total,
+      intensity: shakeIntensity,
+      intervalMs: interval,
+    });
+
+    const stepShake = (idx: number) => {
+      setShakeProgress({ current: idx, total });
+      setShaking(true);
+      window.setTimeout(() => setShaking(false), Math.min(260, Math.max(100, interval - 40)));
+      if (idx < total) {
+        shakeTimerRef.current = window.setTimeout(() => stepShake(idx + 1), interval);
+      } else {
+        shakeTimerRef.current = window.setTimeout(() => {
+          setShakeProgress(null);
+          shakeTimerRef.current = null;
+        }, Math.min(350, interval));
+      }
+    };
+    stepShake(1);
+  };
+
+  const triggerVibrate = (repeat: number, durationMs = vibrateDurationMs) => {
+    const dur = Math.max(50, Math.min(10000, Math.round(durationMs)));
+    const rep = Math.max(1, Math.min(20, Math.round(repeat)));
+    setLastCoords(`vm_vibrate ${rep}×${dur}ms`);
+    onSendSensor({ action: 'vibrate', repeat: rep, durationMs: dur });
+  };
+
+  const triggerRotation = (next: RotationMode) => {
+    setRotation(next);
+    setLastCoords(`rotate → ${next}`);
+    onSendRotation(next);
+  };
+
+  const mediaStatusLabel = (state: MediaState) => {
+    switch (state) {
+      case 'requesting':
+        return 'Đang xin quyền...';
+      case 'active':
+        return 'Đang truyền trực tiếp';
+      case 'denied':
+        return 'Bị từ chối quyền';
+      case 'unsupported':
+        return 'Trình duyệt không hỗ trợ';
+      case 'error':
+        return 'Không thể truy cập thiết bị';
+      default:
+        return 'Chưa bật';
+    }
+  };
+
+  const isLandscape = rotation === 'landscape';
+
+  const runtimeLabel =
+    vm.runtimeMode === 'qemu-tcg'
+      ? 'Chế độ tương thích'
+      : vm.runtimeMode === 'qemu-kvm'
+        ? 'Tăng tốc phần cứng'
+        : vm.runtimeMode === 'external-worker'
+          ? 'Worker kết nối'
+          : 'Đang chờ môi trường';
+
+  return (
+    <div ref={containerRef} className="grid gap-6 lg:grid-cols-12">
+      {/* Screen Frame */}
+      <div className="moon-card flex flex-col items-center justify-start rounded-[28px] p-6 lg:col-span-8">
+        <div className="mb-4 flex w-full flex-wrap items-center justify-between gap-3 text-xs text-[#6B7280] dark:text-slate-400">
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              className={
+                wsConnected
+                  ? 'font-medium text-[#15803D] dark:text-emerald-400'
+                  : 'font-medium text-[#B45309] dark:text-amber-400'
+              }
+            >
+              WebSocket: {wsConnected ? 'Đã kết nối' : 'Đang kết nối lại...'}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>{runtimeLabel}</span>
+            <span aria-hidden="true">·</span>
+            <span className="font-mono text-[#111827] dark:text-slate-200">{vm.displayId}</span>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              aria-label="Thu nhỏ màn hình"
+              onClick={() => setZoom((z) => Math.max(0.7, Number((z - 0.1).toFixed(1))))}
+              className="rounded-lg p-1.5 hover:bg-[#F3F4F6] dark:hover:bg-white/10"
+            >
+              <ZoomOut className="h-4 w-4 text-[#374151] dark:text-slate-300" />
+            </button>
+            <span className="w-12 text-center font-mono tabular-nums text-[#111827] dark:text-white">
+              {Math.round(zoom * 100)}%
+            </span>
+            <button
+              type="button"
+              aria-label="Phóng to màn hình"
+              onClick={() => setZoom((z) => Math.min(1.25, Number((z + 0.1).toFixed(1))))}
+              className="rounded-lg p-1.5 hover:bg-[#F3F4F6] dark:hover:bg-white/10"
+            >
+              <ZoomIn className="h-4 w-4 text-[#374151] dark:text-slate-300" />
+            </button>
+            <button
+              type="button"
+              aria-label={fullscreen ? 'Thoát toàn màn hình' : 'Toàn màn hình'}
+              onClick={() => void toggleFullscreen()}
+              className="rounded-lg p-1.5 hover:bg-[#F3F4F6] dark:hover:bg-white/10"
+            >
+              {fullscreen ? (
+                <Minimize2 className="h-4 w-4 text-[#374151] dark:text-slate-300" />
+              ) : (
+                <Maximize2 className="h-4 w-4 text-[#374151] dark:text-slate-300" />
+              )}
+            </button>
+          </div>
+        </div>
+
+        {/* Pixel-inspired device viewport with dynamic rotation & shake */}
+        <div
+          className={`origin-top transition-transform duration-200 ${shaking ? 'animate-moon-shake' : ''}`}
+          style={{ transform: `scale(${zoom})` }}
+        >
+          <div
+            className={`rounded-[36px] bg-[#111827] p-2.5 shadow-[0_24px_56px_rgba(17,24,39,0.28)] ring-1 ring-black/10 transition-all duration-300 dark:bg-[#05080F] dark:ring-white/15 ${
+              isLandscape ? 'w-[440px] max-w-full' : 'w-[256px]'
+            }`}
+          >
+            <div
+              role="application"
+              tabIndex={0}
+              aria-label={`Màn hình CloudPhone ${vm.name} (${vm.displayId})`}
+              onFocus={() => setScreenFocused(true)}
+              onBlur={() => setScreenFocused(false)}
+              onPointerDown={handlePointerDown}
+              onPointerMove={handlePointerMove}
+              onPointerUp={handlePointerUp}
+              onPointerCancel={handlePointerUp}
+              onWheel={handleWheelPinch}
+              style={{ touchAction: 'none' }}
+              className={`relative flex w-full select-none flex-col items-center justify-between overflow-hidden rounded-[26px] bg-[#0F172A] px-4 py-5 text-center text-white cursor-crosshair outline-none ${
+                screenFocused ? 'ring-2 ring-[#0A66FF]' : ''
+              } ${isLandscape ? 'aspect-[17.5/9]' : 'aspect-[9/17.5]'}`}
+            >
+              {/* Camera punch hole */}
+              <div className="h-2.5 w-2.5 rounded-full bg-black/80 ring-1 ring-white/15" />
+
+              {/* Multi-touch active rings */}
+              {visiblePointers.map((p) => (
+                <span
+                  key={p.id}
+                  className="pointer-events-none absolute h-8 w-8 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-[#0A66FF] bg-[#0A66FF]/20"
+                  style={{ left: `${p.nx}%`, top: `${p.ny}%` }}
+                />
+              ))}
+
+              {/* Honest Runtime Display */}
+              <div className="space-y-2.5 px-2">
+                <p className="font-mono text-[10px] uppercase tracking-wider text-white/50">
+                  {vm.androidVersion} · {vm.displayId}
+                </p>
+                <p className="font-display text-base font-semibold leading-snug text-white">
+                  {vm.status === 'running'
+                    ? 'Đang chờ luồng hình ảnh CloudPhone'
+                    : vm.status === 'starting'
+                      ? 'Đang khởi động máy ảo...'
+                      : vm.status === 'error'
+                        ? 'Không thể khởi động CloudPhone'
+                        : 'Máy ảo đang tắt'}
+                </p>
+                <p className="text-[11px] leading-relaxed text-white/65">
+                  {vm.status === 'error'
+                    ? `Vui lòng thử lại hoặc liên hệ hỗ trợ. Mã lỗi: ${vm.lastErrorCode || 'MS-VM-001'}.`
+                    : vm.runtimeMode === 'unavailable'
+                      ? 'Môi trường ảo hóa chưa sẵn sàng trên máy chủ này. Bạn vẫn có thể kiểm tra đa chạm, xoay màn hình, cảm biến và bàn phím.'
+                      : kbdEnabled
+                        ? 'Chế độ Bàn phím đang BẬT — chạm vào màn hình để mở bàn phím thiết bị và gõ trực tiếp.'
+                        : 'Chạm, giữ, vuốt, đa chạm (Ctrl+Cuộn để pinch) để điều khiển qua WebSocket.'}
+                </p>
+
+                {vm.status === 'error' && onCreateSupportForVm && (
+                  <button
+                    type="button"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onPointerUp={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onCreateSupportForVm(vm.displayId);
+                    }}
+                    className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-[#0A66FF] px-3.5 py-1.5 text-[11px] font-medium text-white hover:bg-[#0052D6]"
+                  >
+                    <LifeBuoy className="h-3.5 w-3.5" />
+                    <span>Tạo vé hỗ trợ ngay</span>
+                  </button>
+                )}
+              </div>
+
+              {/* Navigation pill */}
+              <div className="h-1 w-20 rounded-full bg-white/30" />
+            </div>
+          </div>
+        </div>
+
+        {/* Hardware & Android Nav Controls */}
+        <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+          <button
+            type="button"
+            onClick={() => onSendInput({ type: 'key', key: 'back' })}
+            className="inline-flex items-center gap-1.5 rounded-full bg-[#F3F4F6] px-3.5 py-2 text-xs font-medium text-[#111827] hover:bg-[#E5E7EB] dark:bg-white/10 dark:text-slate-100 dark:hover:bg-white/15"
+          >
+            <ChevronLeft className="h-3.5 w-3.5" />
+            <span>Back</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onSendInput({ type: 'key', key: 'home' })}
+            className="inline-flex items-center gap-1.5 rounded-full bg-[#F3F4F6] px-3.5 py-2 text-xs font-medium text-[#111827] hover:bg-[#E5E7EB] dark:bg-white/10 dark:text-slate-100 dark:hover:bg-white/15"
+          >
+            <Circle className="h-3.5 w-3.5" />
+            <span>Home</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onSendInput({ type: 'key', key: 'recents' })}
+            className="inline-flex items-center gap-1.5 rounded-full bg-[#F3F4F6] px-3.5 py-2 text-xs font-medium text-[#111827] hover:bg-[#E5E7EB] dark:bg-white/10 dark:text-slate-100 dark:hover:bg-white/15"
+          >
+            <Square className="h-3 w-3" />
+            <span>Đa nhiệm</span>
+          </button>
+          <button
+            type="button"
+            aria-label="Giảm âm lượng"
+            onClick={() => onSendInput({ type: 'key', key: 'vol_down' })}
+            className="rounded-full bg-[#F3F4F6] p-2 text-[#111827] hover:bg-[#E5E7EB] dark:bg-white/10 dark:text-slate-100"
+          >
+            <Volume1 className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            aria-label="Tăng âm lượng"
+            onClick={() => onSendInput({ type: 'key', key: 'vol_up' })}
+            className="rounded-full bg-[#F3F4F6] p-2 text-[#111827] hover:bg-[#E5E7EB] dark:bg-white/10 dark:text-slate-100"
+          >
+            <Volume2 className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            aria-label="Phím nguồn"
+            onClick={() => onSendInput({ type: 'key', key: 'power' })}
+            className="rounded-full bg-[#F3F4F6] p-2 text-[#111827] hover:bg-[#E5E7EB] dark:bg-white/10 dark:text-slate-100"
+          >
+            <Power className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* Transparent native IME bridge — never occupies screen space below the phone */}
+        <textarea
+          ref={imeRef}
+          data-moon-ime="true"
+          aria-label="Cầu nối bàn phím thiết bị cho CloudPhone"
+          autoCapitalize="off"
+          autoCorrect="off"
+          spellCheck={false}
+          tabIndex={kbdEnabled ? 0 : -1}
+          onFocus={() => setScreenFocused(true)}
+          onBlur={() => setScreenFocused(false)}
+          onCompositionStart={() => {
+            composingRef.current = true;
+          }}
+          onCompositionEnd={(e) => {
+            composingRef.current = false;
+            const txt = e.currentTarget.value;
+            if (kbdEnabled && txt) {
+              setLastKeyLabel(txt);
+              onSendInput({ type: 'text', text: txt });
+            }
+            e.currentTarget.value = '';
+          }}
+          onChange={(e) => {
+            if (!kbdEnabled || composingRef.current) return;
+            const txt = e.target.value;
+            if (txt) {
+              setLastKeyLabel(txt);
+              onSendInput({ type: 'text', text: txt });
+              e.target.value = '';
+            }
+          }}
+          className="pointer-events-none fixed left-0 top-0 h-px w-px opacity-0"
+        />
+      </div>
+
+      {/* Right Control Rail */}
+      <div className="space-y-5 lg:col-span-4">
+        {/* Session Telemetry */}
+        <div className="moon-card rounded-[24px] p-5">
+          <h3 className="font-display text-sm font-semibold text-[#111827] dark:text-white">
+            Thông tin phiên điều khiển
+          </h3>
+          <dl className="mt-3 space-y-2 text-xs">
+            <div className="flex justify-between gap-2">
+              <dt className="text-[#6B7280] dark:text-slate-400">Display ID</dt>
+              <dd className="font-mono font-semibold text-[#111827] dark:text-white">{vm.displayId}</dd>
+            </div>
+            <div className="flex justify-between gap-2">
+              <dt className="text-[#6B7280] dark:text-slate-400">ADB Port</dt>
+              <dd className="font-mono tabular-nums text-[#111827] dark:text-white">{vm.adbPort ?? '—'}</dd>
+            </div>
+            <div className="flex justify-between gap-2">
+              <dt className="text-[#6B7280] dark:text-slate-400">CPU / RAM</dt>
+              <dd className="font-mono tabular-nums text-[#111827] dark:text-white">
+                {vm.cpuCores}C · {vm.ramMb} MB
+              </dd>
+            </div>
+            <div className="flex justify-between gap-2">
+              <dt className="text-[#6B7280] dark:text-slate-400">Sự kiện gần nhất</dt>
+              <dd className="font-mono text-[#111827] dark:text-white">{lastCoords ?? '—'}</dd>
+            </div>
+          </dl>
+          {lastAckMessage && (
+            <p className="mt-3 rounded-xl bg-[#F5F5F7] px-3 py-2 text-[11px] text-[#4B5563] dark:bg-white/[0.05] dark:text-slate-300">
+              {lastAckMessage}
+            </p>
+          )}
+        </div>
+
+        {/* Keyboard Control (Right Control Rail) */}
+        <div className="moon-card rounded-[24px] p-5 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="flex items-center gap-1.5 font-display text-sm font-semibold text-[#111827] dark:text-white">
+              <Keyboard className="h-4 w-4 text-[#0A66FF]" aria-hidden="true" />
+              <span>Bàn phím (Keyboard)</span>
+            </h3>
+            <button
+              type="button"
+              aria-pressed={kbdEnabled}
+              onClick={() => {
+                const next = !kbdEnabled;
+                setKbdEnabled(next);
+                if (next) {
+                  window.setTimeout(() => imeRef.current?.focus({ preventScroll: true }), 40);
+                }
+              }}
+              className={`rounded-full px-3 py-1 text-[11px] font-semibold transition-colors ${
+                kbdEnabled
+                  ? 'bg-[#0A66FF] text-white'
+                  : 'bg-[#F3F4F6] text-[#374151] hover:bg-[#E5E7EB] dark:bg-white/10 dark:text-slate-300'
+              }`}
+            >
+              {kbdEnabled ? 'Đang BẬT' : 'TẮT'}
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <label className="flex cursor-pointer items-center gap-1.5 text-[#4B5563] dark:text-slate-300">
+              <input
+                type="checkbox"
+                checked={kbdGlobal}
+                disabled={!kbdEnabled}
+                onChange={(e) => setKbdGlobal(e.target.checked)}
+                className="h-3.5 w-3.5 accent-[#0A66FF]"
+              />
+              <span>Lắng nghe toàn cục</span>
+            </label>
+            {kbdEnabled && (
+              <button
+                type="button"
+                onClick={() => imeRef.current?.focus({ preventScroll: true })}
+                className="rounded-lg bg-[#EFF6FF] px-2.5 py-1 text-[11px] font-medium text-[#0A66FF] hover:bg-[#DBEAFE] dark:bg-[#0A66FF]/20 dark:text-[#60A5FA]"
+              >
+                Mở bàn phím
+              </button>
+            )}
+          </div>
+
+          <p className="text-[11px] leading-relaxed text-[#6B7280] dark:text-slate-400">
+            Khi bật, chạm vào màn hình CloudPhone sẽ focus bàn phím thiết bị (Gboard/iOS) và hỗ trợ
+            gõ tiếng Việt IME. Không chặn ô nhập liệu website.
+            {lastKeyLabel ? ` Phím gần nhất: "${lastKeyLabel}"` : ''}
+          </p>
+        </div>
+
+        {/* Rotation, Shake, Vibration & Sensors */}
+        <div className="moon-card rounded-[24px] p-5 space-y-4">
+          <div>
+            <h3 className="flex items-center gap-1.5 font-display text-sm font-semibold text-[#111827] dark:text-white">
+              <RotateCw className="h-4 w-4 text-[#0A66FF]" aria-hidden="true" />
+              <span>Xoay màn hình &amp; Cảm biến</span>
+            </h3>
+            <div className="mt-3 grid grid-cols-3 gap-1.5">
+              {(
+                [
+                  ['portrait', 'Dọc'],
+                  ['landscape', 'Ngang'],
+                  ['auto', 'Tự động'],
+                ] as const
+              ).map(([mode, label]) => (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => triggerRotation(mode)}
+                  className={`rounded-xl py-1.5 text-xs font-medium transition-colors ${
+                    rotation === mode
+                      ? 'bg-[#0A66FF] text-white'
+                      : 'bg-[#F3F4F6] text-[#374151] hover:bg-[#E5E7EB] dark:bg-white/10 dark:text-slate-300'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Expanded Shake Control */}
+          <div className="space-y-2.5 border-t border-black/[0.06] pt-3 dark:border-white/[0.08]">
+            <div className="flex items-center justify-between text-xs">
+              <span className="flex items-center gap-1.5 font-semibold text-[#111827] dark:text-white">
+                <Smartphone className="h-3.5 w-3.5 text-[#0A66FF]" />
+                <span>Lắc máy ảo (Shake)</span>
+              </span>
+              {shakeProgress && (
+                <span className="font-mono text-[11px] font-semibold text-[#0A66FF]">
+                  {shakeProgress.current}/{shakeProgress.total}
+                </span>
+              )}
+            </div>
+            <div className="grid grid-cols-4 gap-1.5">
+              {([1, 3, 5, 10] as const).map((cnt) => (
+                <button
+                  key={cnt}
+                  type="button"
+                  onClick={() => triggerShakeSequence(cnt)}
+                  className="rounded-xl bg-[#F3F4F6] py-1.5 text-[11px] font-medium text-[#111827] hover:bg-[#E5E7EB] dark:bg-white/10 dark:text-white dark:hover:bg-white/15"
+                >
+                  {cnt === 1 ? '1 lần' : `×${cnt}`}
+                </button>
+              ))}
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                type="number"
+                aria-label="Số lần lắc tùy chỉnh"
+                min={1}
+                max={50}
+                value={shakeCountInput}
+                onChange={(e) => setShakeCountInput(Math.max(1, Math.min(50, Number(e.target.value) || 1)))}
+                className="w-16 rounded-xl border border-black/[0.12] bg-[#FAFAFB] px-2.5 py-1.5 font-mono text-xs text-[#111827] dark:border-white/15 dark:bg-white/[0.06] dark:text-white"
+              />
+              <button
+                type="button"
+                onClick={() => triggerShakeSequence(shakeCountInput)}
+                className="flex-1 rounded-xl bg-[#111827] py-1.5 text-[11px] font-medium text-white hover:bg-[#1F2937] dark:bg-[#0A66FF] dark:hover:bg-[#0052D6]"
+              >
+                Lắc tùy chỉnh
+              </button>
+              {shakeProgress && (
+                <button
+                  type="button"
+                  onClick={stopShakeSequence}
+                  className="rounded-xl bg-[#DC2626] px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-[#B91C1C]"
+                >
+                  Dừng
+                </button>
+              )}
+            </div>
+            <div className="grid grid-cols-2 gap-2 text-[11px]">
+              <div>
+                <div className="flex justify-between text-[#6B7280] dark:text-slate-400">
+                  <span>Cường độ</span>
+                  <span className="font-mono text-[#111827] dark:text-white">{shakeIntensity}/10</span>
+                </div>
+                <input
+                  type="range"
+                  aria-label="Cường độ lắc"
+                  min={1}
+                  max={10}
+                  value={shakeIntensity}
+                  onChange={(e) => setShakeIntensity(Number(e.target.value))}
+                  className="mt-1 w-full accent-[#0A66FF]"
+                />
+              </div>
+              <div>
+                <label htmlFor="shake-interval" className="block text-[#6B7280] dark:text-slate-400">
+                  Giãn cách (ms)
+                </label>
+                <input
+                  id="shake-interval"
+                  type="number"
+                  min={80}
+                  max={5000}
+                  step={20}
+                  value={shakeIntervalMs}
+                  onChange={(e) => setShakeIntervalMs(Math.max(80, Math.min(5000, Number(e.target.value) || 280)))}
+                  className="mt-1 w-full rounded-lg border border-black/[0.12] bg-[#FAFAFB] px-2 py-1 font-mono text-[11px] text-[#111827] dark:border-white/15 dark:bg-white/[0.06] dark:text-white"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Expanded Android VM Vibration Control */}
+          <div className="space-y-2 border-t border-black/[0.06] pt-3 dark:border-white/[0.08]">
+            <div className="flex items-center justify-between text-xs">
+              <span className="flex items-center gap-1.5 font-semibold text-[#111827] dark:text-white">
+                <Vibrate className="h-3.5 w-3.5 text-[#0A66FF]" />
+                <span>Rung máy ảo Android</span>
+              </span>
+              <span className="text-[10px] text-[#6B7280] dark:text-slate-400">VM Vibration</span>
+            </div>
+            <div className="grid grid-cols-3 gap-1.5">
+              {([1, 3, 5] as const).map((rep) => (
+                <button
+                  key={rep}
+                  type="button"
+                  onClick={() => triggerVibrate(rep)}
+                  className="rounded-xl bg-[#F3F4F6] py-1.5 text-[11px] font-medium text-[#111827] hover:bg-[#E5E7EB] dark:bg-white/10 dark:text-white dark:hover:bg-white/15"
+                >
+                  {rep === 1 ? '1 lần' : `×${rep}`}
+                </button>
+              ))}
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                type="number"
+                aria-label="Thời lượng rung máy ảo (ms)"
+                min={50}
+                max={10000}
+                step={50}
+                value={vibrateDurationMs}
+                onChange={(e) => setVibrateDurationMs(Math.max(50, Math.min(10000, Number(e.target.value) || 300)))}
+                className="w-20 rounded-xl border border-black/[0.12] bg-[#FAFAFB] px-2.5 py-1.5 font-mono text-xs text-[#111827] dark:border-white/15 dark:bg-white/[0.06] dark:text-white"
+              />
+              <button
+                type="button"
+                onClick={() => triggerVibrate(1, vibrateDurationMs)}
+                className="flex-1 rounded-xl bg-[#F3F4F6] py-1.5 text-[11px] font-medium text-[#111827] hover:bg-[#E5E7EB] dark:bg-white/10 dark:text-white dark:hover:bg-white/15"
+              >
+                Rung {vibrateDurationMs}ms
+              </button>
+            </div>
+            <p className="text-[10px] leading-relaxed text-[#6B7280] dark:text-slate-400">
+              Gửi tín hiệu rung trực tiếp vào máy ảo Android (không làm rung điện thoại thật của bạn).
+            </p>
+          </div>
+
+          {/* Accelerometer */}
+          <div className="space-y-1.5 border-t border-black/[0.06] pt-3 dark:border-white/[0.08]">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="font-medium text-[#374151] dark:text-slate-300">Gia tốc kế (m/s²)</span>
+              <span className="font-mono text-[#6B7280] dark:text-slate-400">
+                {accelX.toFixed(1)}, {accelY.toFixed(1)}, {accelZ.toFixed(1)}
+              </span>
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              <input
+                type="range"
+                aria-label="Gia tốc X"
+                min={-20}
+                max={20}
+                step={0.5}
+                value={accelX}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  setAccelX(v);
+                  onSendSensor({ action: 'accelerometer', x: v, y: accelY, z: accelZ });
+                }}
+                className="accent-[#0A66FF]"
+              />
+              <input
+                type="range"
+                aria-label="Gia tốc Y"
+                min={-20}
+                max={20}
+                step={0.5}
+                value={accelY}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  setAccelY(v);
+                  onSendSensor({ action: 'accelerometer', x: accelX, y: v, z: accelZ });
+                }}
+                className="accent-[#0A66FF]"
+              />
+              <input
+                type="range"
+                aria-label="Gia tốc Z"
+                min={-20}
+                max={20}
+                step={0.5}
+                value={accelZ}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  setAccelZ(v);
+                  onSendSensor({ action: 'accelerometer', x: accelX, y: accelY, z: v });
+                }}
+                className="accent-[#0A66FF]"
+              />
+            </div>
+          </div>
+
+          {/* Orientation */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="font-medium text-[#374151] dark:text-slate-300">Hướng (°)</span>
+              <span className="font-mono text-[#6B7280] dark:text-slate-400">
+                {azimuth} / {pitch} / {roll}
+              </span>
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              <input
+                type="range"
+                aria-label="Azimuth"
+                min={0}
+                max={360}
+                value={azimuth}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  setAzimuth(v);
+                  onSendSensor({ action: 'orientation', azimuth: v, pitch, roll });
+                }}
+                className="accent-[#0A66FF]"
+              />
+              <input
+                type="range"
+                aria-label="Pitch"
+                min={-180}
+                max={180}
+                value={pitch}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  setPitch(v);
+                  onSendSensor({ action: 'orientation', azimuth, pitch: v, roll });
+                }}
+                className="accent-[#0A66FF]"
+              />
+              <input
+                type="range"
+                aria-label="Roll"
+                min={-90}
+                max={90}
+                value={roll}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  setRoll(v);
+                  onSendSensor({ action: 'orientation', azimuth, pitch, roll: v });
+                }}
+                className="accent-[#0A66FF]"
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* Camera & Microphone Passthrough */}
+        <div className="moon-card rounded-[24px] p-5 space-y-3">
+          <h3 className="font-display text-sm font-semibold text-[#111827] dark:text-white">
+            Camera &amp; Micro (Passthrough)
+          </h3>
+          <p className="text-[11px] leading-relaxed text-[#6B7280] dark:text-slate-400">
+            Chỉ xin quyền trình duyệt khi bạn bấm bật. Không ghi hình, không ghi âm và không lưu trữ.
+          </p>
+
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between rounded-xl bg-[#F5F5F7] px-3 py-2 dark:bg-white/[0.04]">
+              <div className="min-w-0">
+                <p className="text-xs font-medium text-[#111827] dark:text-white">Camera</p>
+                <p className="text-[11px] text-[#6B7280] dark:text-slate-400">
+                  {mediaStatusLabel(camState)}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void toggleCamera()}
+                className={`inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[11px] font-medium ${
+                  camState === 'active'
+                    ? 'bg-[#DC2626] text-white'
+                    : 'bg-[#111827] text-white dark:bg-[#0A66FF]'
+                }`}
+              >
+                {camState === 'active' ? <CameraOff className="h-3.5 w-3.5" /> : <Camera className="h-3.5 w-3.5" />}
+                <span>{camState === 'active' ? 'Tắt' : 'Bật'}</span>
+              </button>
+            </div>
+            {camState === 'active' && (
+              <video
+                ref={videoRef}
+                muted
+                playsInline
+                className="aspect-video w-full rounded-xl bg-black object-cover"
+              />
+            )}
+
+            <div className="flex items-center justify-between rounded-xl bg-[#F5F5F7] px-3 py-2 dark:bg-white/[0.04]">
+              <div className="min-w-0">
+                <p className="text-xs font-medium text-[#111827] dark:text-white">Microphone</p>
+                <p className="text-[11px] text-[#6B7280] dark:text-slate-400">
+                  {mediaStatusLabel(micState)}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void toggleMicrophone()}
+                className={`inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[11px] font-medium ${
+                  micState === 'active'
+                    ? 'bg-[#DC2626] text-white'
+                    : 'bg-[#111827] text-white dark:bg-[#0A66FF]'
+                }`}
+              >
+                {micState === 'active' ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
+                <span>{micState === 'active' ? 'Tắt' : 'Bật'}</span>
+              </button>
+            </div>
+            {micState === 'active' && (
+              <div className="h-2 w-full overflow-hidden rounded-full bg-black/[0.08] dark:bg-white/10">
+                <div
+                  className="h-full rounded-full bg-[#16A34A] transition-all duration-75"
+                  style={{ width: `${micLevel}%` }}
+                />
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Stream Quality */}
+        <div className="moon-card rounded-[24px] p-5">
+          <h3 className="font-display text-sm font-semibold text-[#111827] dark:text-white">
+            Chất lượng stream
+          </h3>
+          <div className="mt-3 grid grid-cols-2 gap-1.5">
+            {(
+              [
+                ['auto', 'Tự động'],
+                ['high', 'Cao (1080p)'],
+                ['balanced', 'Cân bằng'],
+                ['saver', 'Tiết kiệm'],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setQuality(key)}
+                className={`rounded-xl px-3 py-1.5 text-xs font-medium transition-colors ${
+                  quality === key
+                    ? 'bg-[#111827] text-white dark:bg-[#0A66FF]'
+                    : 'bg-[#F3F4F6] text-[#374151] hover:bg-[#E5E7EB] dark:bg-white/10 dark:text-slate-300'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
