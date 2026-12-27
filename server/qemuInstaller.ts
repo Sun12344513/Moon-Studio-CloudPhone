@@ -62,6 +62,58 @@ export function computeSetupProgressPercent(
   return Math.min(100, Math.round((score / steps.length) * 100));
 }
 
+export interface StaticQemuArchiveAsset {
+  label: string;
+  url: string;
+  sha256: string;
+  extractInto: 'runtime' | 'bin';
+}
+
+export const DEFAULT_STATIC_QEMU_RELEASES: Record<string, StaticQemuArchiveAsset[]> = {
+  'linux-x64': [
+    {
+      label: 'qemu-system-x86_64',
+      url: 'https://github.com/hermeticbuild/qemu-prebuilt/releases/download/11.0.0.1/qemu-system-bin-linux-amd64-x86_64-softmmu-11.0.0.1.tar.gz',
+      sha256: '31399af8d874176f104679c6aae8c8741bcd86283dbc8de1fce8a140f67f1448',
+      extractInto: 'runtime',
+    },
+    {
+      label: 'qemu-img',
+      url: 'https://github.com/hermeticbuild/qemu-prebuilt/releases/download/11.0.0.1/qemu-img-linux-amd64-11.0.0.1.tar.gz',
+      sha256: '4cab6e3f186ec6c500dd340f84b794f8320e3d58a2b2b9d2f835416589279d3e',
+      extractInto: 'runtime',
+    },
+    {
+      label: 'qemu-system-data',
+      url: 'https://github.com/hermeticbuild/qemu-prebuilt/releases/download/11.0.0.1/qemu-system-data-linux-amd64-11.0.0.1.tar.gz',
+      sha256: '27e5a04a32d56783ebf8277140ec52304dd2376f97a1c01c36982bd228f37cfc',
+      extractInto: 'runtime',
+    },
+  ],
+  'linux-arm64': [
+    {
+      label: 'qemu-system-aarch64',
+      url: 'https://github.com/hermeticbuild/qemu-prebuilt/releases/download/11.0.0.1/qemu-system-bin-linux-arm64-aarch64-softmmu-11.0.0.1.tar.gz',
+      sha256: 'ca1a93bc07a7186c715c051213ec08560c0be7d90ad284e44fd07dd78bcf0e59',
+      extractInto: 'runtime',
+    },
+    {
+      label: 'qemu-system-data',
+      url: 'https://github.com/hermeticbuild/qemu-prebuilt/releases/download/11.0.0.1/qemu-system-data-linux-arm64-11.0.0.1.tar.gz',
+      sha256: '3eea2ce51ff7f2d7848d54a32dac0897dc3b75695e178dae01723af9c60c5299',
+      extractInto: 'runtime',
+    },
+  ],
+};
+
+export function resolveDefaultStaticQemuSource(
+  platform: string = os.platform(),
+  arch: string = os.arch(),
+): StaticQemuArchiveAsset[] | null {
+  const key = `${platform}-${arch}`;
+  return DEFAULT_STATIC_QEMU_RELEASES[key] || null;
+}
+
 export function isSafeDownloadUrl(rawUrl: string): boolean {
   try {
     const parsed = new URL(rawUrl);
@@ -414,6 +466,7 @@ class QemuInstaller {
     if (opts.qemuInstalled && opts.imageFound) return 'already-installed';
     if (opts.pm && opts.hasPrivileges) return 'system-package-manager';
     if (opts.qemuBinaryUrl && isSafeDownloadUrl(opts.qemuBinaryUrl)) return 'user-space-binary';
+    if (resolveDefaultStaticQemuSource(os.platform(), os.arch())) return 'user-space-binary';
     if (opts.qemuInstalled) return 'already-installed';
     return 'unsupported';
   }
@@ -455,7 +508,10 @@ class QemuInstaller {
       pm: pmInfo.pm,
       qemuBinaryUrl,
     });
-    this.state.canManualDownloadQemu = !qemuInstalled && Boolean(qemuBinaryUrl && isSafeDownloadUrl(qemuBinaryUrl));
+    this.state.canManualDownloadQemu =
+      !qemuInstalled &&
+      (Boolean(qemuBinaryUrl && isSafeDownloadUrl(qemuBinaryUrl)) ||
+        Boolean(resolveDefaultStaticQemuSource(caps.platform, caps.arch)));
     this.state.tcgNotice =
       caps.tcgAvailable && !caps.kvmAvailable
         ? 'Không có /dev/kvm — CloudPhone sẽ chạy bằng mô phỏng phần mềm QEMU TCG (NO KVM).'
@@ -646,6 +702,46 @@ class QemuInstaller {
     }
   }
 
+  private async downloadWithCurlOrFetch(
+    url: string,
+    destPath: string,
+    componentLabel: string,
+    expectedSha256?: string,
+  ): Promise<{ ok: boolean; error?: string; sha256?: string }> {
+    if (!isSafeDownloadUrl(url)) {
+      return {
+        ok: false,
+        error: `URL tải ${componentLabel} phải dùng HTTPS và trỏ tới máy chủ công khai hợp lệ.`,
+      };
+    }
+
+    const curlCheck = await runExec('which', ['curl'], 3000);
+    if (curlCheck.ok) {
+      ensureRuntimeDirs();
+      const partPath = `${destPath}.part`;
+      this.state.currentComponent = `${componentLabel} (curl)`;
+      this.pushLog('info', `Dùng curl tải ${componentLabel} (không cần root/sudo): ${url}`);
+      const curlRes = await runExec(
+        'curl',
+        ['-fsSL', '--retry', '3', '--retry-delay', '2', '-C', '-', '-o', partPath, url],
+        5 * 60 * 1000,
+      );
+      if (curlRes.ok && fs.existsSync(partPath)) {
+        const verify = await verifySha256IfProvided(partPath, expectedSha256);
+        if (!verify.ok) {
+          fs.rmSync(partPath, { force: true });
+          return { ok: false, error: verify.error };
+        }
+        fs.renameSync(partPath, destPath);
+        this.pushLog('info', `curl tải & xác minh thành công ${componentLabel} (SHA-256: ${verify.actual.slice(0, 12)}...).`);
+        return { ok: true, sha256: verify.actual };
+      }
+      this.pushLog('warn', `curl fallback gặp lỗi (${curlRes.stderr || `exit=${curlRes.code}`}) — chuyển sang fetch.`);
+    }
+
+    return this.downloadFileWithProgress(url, destPath, componentLabel, expectedSha256);
+  }
+
   private async runSetupPipeline(options: { forceDownloadQemu?: boolean } = {}): Promise<void> {
     try {
       ensureRuntimeDirs();
@@ -678,7 +774,10 @@ class QemuInstaller {
       this.state.hasPrivileges = privs;
       this.state.runtimeDir = RUNTIME_DIR;
       this.state.recommendedCommand = pmInfo.displayCmd;
-      this.state.canManualDownloadQemu = !this.state.qemuInstalled && Boolean(qemuBinaryUrl && isSafeDownloadUrl(qemuBinaryUrl));
+      this.state.canManualDownloadQemu =
+        !this.state.qemuInstalled &&
+        (Boolean(qemuBinaryUrl && isSafeDownloadUrl(qemuBinaryUrl)) ||
+          Boolean(resolveDefaultStaticQemuSource(caps.platform, caps.arch)));
       this.state.installStrategy = this.resolveStrategy({
         externalWorker: caps.externalWorkerConfigured,
         qemuInstalled: this.state.qemuInstalled,
@@ -874,14 +973,70 @@ class QemuInstaller {
         this.savePersistedMeta({ qemuSha256: dl.sha256 || null });
         this.setStep('installing_qemu', 'completed', 'Installed in server runtime directory');
         this.pushLog('info', `Đã cài đặt QEMU user-space vào ${RUNTIME_BIN_DIR}.`);
+      } else if (!this.state.qemuInstalled && resolveDefaultStaticQemuSource(caps.platform, caps.arch)) {
+        // Automatic no-root/no-sudo fallback using curl + verified static QEMU build
+        const assets = resolveDefaultStaticQemuSource(caps.platform, caps.arch)!;
+        this.setStep('downloading_qemu', 'running', 'Downloading static QEMU via curl (no root/sudo required)');
+        this.setPhase('Downloading QEMU', 'Static QEMU (curl)');
+        this.pushLog('info', 'Không có root/sudo — tự động dùng curl tải bản QEMU static chính thức vào thư mục runtime user-space.');
+
+        const downloadedArchives: Array<{ asset: StaticQemuArchiveAsset; file: string; sha256?: string }> = [];
+        for (const asset of assets) {
+          const archivePath = path.join(RUNTIME_DIR, `${asset.label}.tar.gz`);
+          const dl = await this.downloadWithCurlOrFetch(asset.url, archivePath, asset.label, asset.sha256);
+          if (!dl.ok) {
+            this.state.lastError = dl.error || `Tải ${asset.label} bằng curl thất bại.`;
+            this.state.adminDetails = this.state.lastError;
+            this.state.hostingGuidance = DOCKER_GUIDANCE;
+            this.setStep('downloading_qemu', 'failed', `curl download failed for ${asset.label}`);
+            this.pushLog('error', this.state.lastError);
+            this.setPhase('Installation Failed');
+            return;
+          }
+          downloadedArchives.push({ asset, file: archivePath, sha256: dl.sha256 });
+        }
+        this.setStep('downloading_qemu', 'completed', `Downloaded ${downloadedArchives.length} verified archives via curl`);
+
+        this.setStep('installing_qemu', 'running', 'Extracting static QEMU into user-space runtime');
+        this.setPhase('Installing QEMU', 'Extracting QEMU (user-space)');
+        for (const { asset, file } of downloadedArchives) {
+          const targetDir = asset.extractInto === 'bin' ? RUNTIME_BIN_DIR : RUNTIME_DIR;
+          fs.mkdirSync(targetDir, { recursive: true });
+          const ex = await runExec('tar', ['-xzf', file, '-C', targetDir], 120000);
+          if (!ex.ok) {
+            this.state.lastError = `Giải nén ${asset.label} thất bại.`;
+            this.state.adminDetails = ex.stderr || `exit=${ex.code}`;
+            this.state.hostingGuidance = DOCKER_GUIDANCE;
+            this.setStep('installing_qemu', 'failed', `Failed extracting ${asset.label}`);
+            this.pushLog('error', this.state.adminDetails);
+            this.setPhase('Installation Failed');
+            return;
+          }
+          fs.rmSync(file, { force: true });
+        }
+
+        if (fs.existsSync(RUNTIME_BIN_DIR)) {
+          for (const entry of fs.readdirSync(RUNTIME_BIN_DIR)) {
+            if (/qemu|adb/i.test(entry)) {
+              try {
+                fs.chmodSync(path.join(RUNTIME_BIN_DIR, entry), 0o755);
+              } catch {
+                // ignore
+              }
+            }
+          }
+        }
+        this.savePersistedMeta({ qemuSha256: downloadedArchives[0]?.sha256 || null });
+        this.setStep('installing_qemu', 'completed', 'Installed static QEMU via curl (no root needed)');
+        this.pushLog('info', `Đã cài đặt QEMU static user-space vào ${RUNTIME_BIN_DIR} bằng curl (không cần sudo/root).`);
       } else if (!this.state.qemuInstalled) {
         this.state.hostingLimitDetected = true;
         this.state.lastError =
-          'Hosting hiện tại không có quyền root/Docker để tự cài QEMU. Hãy triển khai bằng Dockerfile (đã cài sẵn QEMU TCG) để chạy máy ảo thật.';
+          'Hosting hiện tại không có quyền root/Docker và chưa có gói QEMU static phù hợp cho kiến trúc máy chủ.';
         this.state.adminDetails =
-          `Host ${caps.platform}/${caps.arch} không có quyền root/sudo, Docker daemon không chạy và chưa có binary QEMU sẵn.`;
+          `Host ${caps.platform}/${caps.arch} không có quyền root/sudo, Docker daemon không chạy và không có bản static QEMU tương ứng.`;
         this.state.hostingGuidance = DOCKER_GUIDANCE;
-        this.setStep('downloading_qemu', 'skipped', 'No preconfigured binary source on restricted host');
+        this.setStep('downloading_qemu', 'skipped', 'No compatible static QEMU archive for this platform');
         this.setStep('installing_qemu', 'failed', 'Host restricts package installation (use Docker image)');
         this.pushLog('error', this.state.lastError);
         this.setPhase('Installation Failed');

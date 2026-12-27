@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ArrowLeft, FileText, Loader2 } from 'lucide-react';
 import type { TermsDocument } from '../shared/types';
 import { apiRequest } from '../lib/api';
+import { useLanguage } from '../lib/i18n';
 import { BrandLogo, MoonWordmark } from './BrandLogo';
 
 interface TermsPageProps {
@@ -12,9 +13,12 @@ interface TermsPageProps {
 
 export function TermsPage({
   onBack,
-  backLabel = 'Quay lại',
+  backLabel,
   onOpenDocs,
 }: TermsPageProps) {
+  const { lang, isEn, toggleLang, tr } = useLanguage();
+  const resolvedBackLabel = backLabel || tr('Quay lại', 'Back');
+  const dateLocale = isEn ? 'en-US' : 'vi-VN';
   const [terms, setTerms] = useState<TermsDocument | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -27,7 +31,11 @@ export function TermsPage({
         if (active) setTerms(res.terms);
       } catch (err) {
         if (active) {
-          setError(err instanceof Error ? err.message : 'Không thể tải điều khoản dịch vụ.');
+          setError(
+            err instanceof Error
+              ? err.message
+              : tr('Không thể tải điều khoản dịch vụ.', 'Unable to load Terms of Service.'),
+          );
         }
       } finally {
         if (active) setLoading(false);
@@ -47,13 +55,21 @@ export function TermsPage({
             <MoonWordmark className="text-[16px]" suffix="Terms" />
           </div>
           <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={toggleLang}
+              aria-label={lang === 'en' ? 'Chuyển sang Tiếng Việt' : 'Switch to English'}
+              className="rounded-full border border-black/[0.1] px-3 py-1.5 font-mono text-[11px] font-semibold uppercase text-[#374151] transition-colors hover:bg-black/[0.05] dark:border-white/15 dark:text-slate-200 dark:hover:bg-white/10"
+            >
+              {lang === 'en' ? 'EN' : 'VI'}
+            </button>
             {onOpenDocs && (
               <button
                 type="button"
                 onClick={onOpenDocs}
                 className="rounded-full px-3.5 py-2 text-xs font-medium text-[#4B5563] transition-colors hover:bg-black/[0.05] hover:text-[#111827] dark:text-slate-300 dark:hover:bg-white/10 dark:hover:text-white"
               >
-                Tài liệu
+                {tr('Tài liệu', 'Docs')}
               </button>
             )}
             <button
@@ -62,7 +78,7 @@ export function TermsPage({
               className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-[#111827] px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-[#1F2937] dark:bg-[#0A66FF] dark:hover:bg-[#0052D6]"
             >
               <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{backLabel}</span>
+              <span>{resolvedBackLabel}</span>
             </button>
           </div>
         </div>
@@ -72,7 +88,7 @@ export function TermsPage({
         {loading && (
           <div className="flex flex-col items-center justify-center py-24 text-[#6B7280] dark:text-slate-400">
             <Loader2 className="h-6 w-6 animate-spin text-[#0A66FF]" aria-hidden="true" />
-            <p className="mt-3 text-sm">Đang tải Điều khoản &amp; Chính sách...</p>
+            <p className="mt-3 text-sm">{tr('Đang tải Điều khoản & Chính sách...', 'Loading Terms & Policies...')}</p>
           </div>
         )}
 
@@ -92,15 +108,15 @@ export function TermsPage({
               <div className="moon-card sticky top-24 rounded-[24px] p-6">
                 <div className="flex items-center gap-2 text-[#0A66FF]">
                   <FileText className="h-4 w-4" aria-hidden="true" />
-                  <span className="text-xs font-semibold">Mục lục</span>
+                  <span className="text-xs font-semibold">{tr('Mục lục', 'Table of contents')}</span>
                 </div>
                 <p className="mt-2 font-mono text-xs text-[#6B7280] dark:text-slate-400">
-                  Phiên bản {terms.version}
+                  {tr(`Phiên bản ${terms.version}`, `Version ${terms.version}`)}
                 </p>
                 <p className="mt-0.5 text-xs text-[#6B7280] dark:text-slate-400 tabular-nums">
-                  Cập nhật: {new Date(terms.updatedAt).toLocaleDateString('vi-VN')}
+                  {tr('Cập nhật:', 'Updated:')} {new Date(terms.updatedAt).toLocaleDateString(dateLocale)}
                 </p>
-                <nav aria-label="Mục lục điều khoản" className="mt-5 space-y-1">
+                <nav aria-label={tr('Mục lục điều khoản', 'Terms table of contents')} className="mt-5 space-y-1">
                   {terms.sections.map((sec) => (
                     <a
                       key={sec.id}
@@ -117,14 +133,16 @@ export function TermsPage({
             {/* Full Terms Body */}
             <article className="moon-card rounded-[28px] p-8 md:p-10 lg:col-span-8">
               <p className="text-xs font-medium text-[#0A66FF]">
-                Chính sách chính thức · Phiên bản {terms.version}
+                {tr(`Chính sách chính thức · Phiên bản ${terms.version}`, `Official Policy · Version ${terms.version}`)}
               </p>
               <h1 className="mt-2 font-display text-3xl font-semibold tracking-tight text-[#111827] dark:text-white">
                 {terms.title}
               </h1>
               <p className="mt-2 text-xs text-[#6B7280] dark:text-slate-400">
-                Áp dụng cho toàn bộ người dùng nền tảng Moon Studio CloudPhone. Khi sử dụng dịch vụ
-                hoặc xác nhận tại bước thiết lập ban đầu, bạn đồng ý với phiên bản hiện hành.
+                {tr(
+                  'Áp dụng cho toàn bộ người dùng nền tảng Moon Studio CloudPhone. Khi sử dụng dịch vụ hoặc xác nhận tại bước thiết lập ban đầu, bạn đồng ý với phiên bản hiện hành.',
+                  'Applies to all users of Moon Studio CloudPhone. By using the service or confirming during onboarding, you agree to the current version.',
+                )}
               </p>
 
               <div className="mt-8 space-y-8 border-t border-black/[0.06] pt-8 dark:border-white/[0.08]">
@@ -142,14 +160,17 @@ export function TermsPage({
 
               <div className="mt-10 flex flex-wrap items-center justify-between gap-4 border-t border-black/[0.06] pt-6 dark:border-white/[0.08]">
                 <span className="text-xs text-[#6B7280] dark:text-slate-400">
-                  Mọi thắc mắc vui lòng liên hệ: thienanaccphu12@gmail.com
+                  {tr(
+                    'Mọi thắc mắc vui lòng liên hệ: thienanaccphu12@gmail.com',
+                    'Questions? Contact us at: thienanaccphu12@gmail.com',
+                  )}
                 </span>
                 <button
                   type="button"
                   onClick={onBack}
                   className="rounded-full bg-[#0A66FF] px-5 py-2.5 text-xs font-medium text-white transition-colors hover:bg-[#0052D6]"
                 >
-                  {backLabel}
+                  {resolvedBackLabel}
                 </button>
               </div>
             </article>

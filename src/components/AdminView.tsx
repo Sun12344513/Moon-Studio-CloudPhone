@@ -36,6 +36,7 @@ import type {
 } from '../shared/types';
 import { formatUptime } from '../shared/validation';
 import { apiRequest } from '../lib/api';
+import { useLanguage } from '../lib/i18n';
 
 type AdminTab =
   | 'diagnostics'
@@ -85,6 +86,8 @@ interface AdminNetworkOverview {
 const SUSPENSION_DURATIONS: SuspensionDuration[] = ['24h', '48h', '72h', '7d', '15d', '30d'];
 
 export function AdminView() {
+  const { isEn, tr } = useLanguage();
+  const dateLocale = isEn ? 'en-US' : 'vi-VN';
   const [tab, setTab] = useState<AdminTab>('diagnostics');
   const [caps, setCaps] = useState<SystemCapabilities | null>(null);
   const [qemuSetup, setQemuSetup] = useState<QemuSetupState | null>(null);
@@ -200,9 +203,9 @@ export function AdminView() {
         method: 'POST',
       });
       setQemuSetup(res.setup);
-      setNotice('Đã khởi chạy kiểm tra và thiết lập tự động môi trường QEMU.');
+      setNotice(tr('Đã khởi chạy kiểm tra và thiết lập tự động môi trường QEMU.', 'Started automatic QEMU probe and setup pipeline.'));
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : 'Không thể khởi chạy thiết lập QEMU.');
+      setNotice(err instanceof Error ? err.message : tr('Không thể khởi chạy thiết lập QEMU.', 'Unable to start QEMU setup.'));
     }
   };
 
@@ -212,9 +215,9 @@ export function AdminView() {
         method: 'POST',
       });
       setQemuSetup(res.setup);
-      setNotice('Đã kích hoạt tải/cài đặt QEMU trên máy chủ.');
+      setNotice(tr('Đã kích hoạt tải/cài đặt QEMU trên máy chủ.', 'Triggered server-side QEMU download and installation.'));
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : 'Không thể tải QEMU trên máy chủ.');
+      setNotice(err instanceof Error ? err.message : tr('Không thể tải QEMU trên máy chủ.', 'Unable to download QEMU on the server.'));
     }
   };
 
@@ -236,10 +239,10 @@ export function AdminView() {
         }),
       });
       setProvToken('');
-      setNotice('Đã lưu cấu hình Proxy Provider (API Token giữ bí mật hoàn toàn trên máy chủ).');
+      setNotice(tr('Đã lưu cấu hình Proxy Provider (API Token giữ bí mật hoàn toàn trên máy chủ).', 'Saved Proxy Provider configuration (API token remains server-side only).'));
       await load();
     } catch (err) {
-      setProxyError(err instanceof Error ? err.message : 'Không thể lưu cấu hình Proxy Provider.');
+      setProxyError(err instanceof Error ? err.message : tr('Không thể lưu cấu hình Proxy Provider.', 'Unable to save Proxy Provider configuration.'));
     }
   };
 
@@ -254,12 +257,18 @@ export function AdminView() {
       }>('/api/admin/proxy-provider/test', { method: 'POST' });
       setNotice(
         res.ok
-          ? `Kết nối Proxy Provider thành công! Nhận về ${res.fetchedCount} proxy thực tế.`
-          : `Kiểm tra thất bại: ${res.error || 'Không nhận được proxy khả dụng.'}`,
+          ? tr(
+              `Kết nối Proxy Provider thành công! Nhận về ${res.fetchedCount} proxy thực tế.`,
+              `Proxy Provider connected! Retrieved ${res.fetchedCount} live proxies.`,
+            )
+          : tr(
+              `Kiểm tra thất bại: ${res.error || 'Không nhận được proxy khả dụng.'}`,
+              `Test failed: ${res.error || 'No usable proxies returned.'}`,
+            ),
       );
       await load();
     } catch (err) {
-      setProxyError(err instanceof Error ? err.message : 'Lỗi kiểm tra kết nối Provider.');
+      setProxyError(err instanceof Error ? err.message : tr('Lỗi kiểm tra kết nối Provider.', 'Failed to test provider connection.'));
     } finally {
       setTestingProvider(false);
     }
@@ -287,16 +296,16 @@ export function AdminView() {
       setPUser('');
       setPPass('');
       setPExpires('');
-      setNotice('Đã thêm Proxy thật vào Pool (thông tin xác thực chỉ lưu trên máy chủ).');
+      setNotice(tr('Đã thêm Proxy thật vào Pool (thông tin xác thực chỉ lưu trên máy chủ).', 'Added proxy to pool (credentials stored server-side only).'));
       await load();
     } catch (err) {
-      setProxyError(err instanceof Error ? err.message : 'Không thể thêm Proxy vào Pool.');
+      setProxyError(err instanceof Error ? err.message : tr('Không thể thêm Proxy vào Pool.', 'Unable to add proxy to pool.'));
     }
   };
 
   const removeProxyFromPool = async (id: string) => {
     await apiRequest(`/api/admin/proxy-pool/${id}`, { method: 'DELETE' });
-    setNotice('Đã xóa Proxy khỏi Pool.');
+    setNotice(tr('Đã xóa Proxy khỏi Pool.', 'Removed proxy from pool.'));
     await load();
   };
 
@@ -308,24 +317,24 @@ export function AdminView() {
       method: 'PATCH',
       body: JSON.stringify(patch),
     });
-    setNotice('Đã cập nhật giới hạn tài khoản.');
+    setNotice(tr('Đã cập nhật giới hạn tài khoản.', 'Updated account limits.'));
     await load();
   };
 
   const suspendUser = async (userId: string) => {
     const duration = suspendDurationByUser[userId] || '24h';
-    const reason = (suspendReasonByUser[userId] || '').trim() || 'Vi phạm Điều khoản sử dụng Moon Studio.';
+    const reason = (suspendReasonByUser[userId] || '').trim() || tr('Vi phạm Điều khoản sử dụng Moon Studio.', 'Violation of Moon Studio Terms of Service.');
     await apiRequest(`/api/admin/users/${userId}/suspend`, {
       method: 'POST',
       body: JSON.stringify({ duration, reason }),
     });
-    setNotice(`Đã tạm khóa tài khoản trong ${duration} và ghi vào Audit Log.`);
+    setNotice(tr(`Đã tạm khóa tài khoản trong ${duration} và ghi vào Audit Log.`, `Suspended account for ${duration} and recorded in Audit Log.`));
     await load();
   };
 
   const unsuspendUser = async (userId: string) => {
     await apiRequest(`/api/admin/users/${userId}/unsuspend`, { method: 'POST' });
-    setNotice('Đã mở khóa tài khoản.');
+    setNotice(tr('Đã mở khóa tài khoản.', 'Account unsuspended.'));
     await load();
   };
 
@@ -347,10 +356,10 @@ export function AdminView() {
       setIncVmId('');
       setIncSummary('');
       setIncEvidence('');
-      setNotice('Đã tạo sự cố lạm dụng mới và lưu Audit Log.');
+      setNotice(tr('Đã tạo sự cố lạm dụng mới và lưu Audit Log.', 'Created abuse incident and recorded in Audit Log.'));
       await load();
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : 'Không thể tạo sự cố.');
+      setNotice(err instanceof Error ? err.message : tr('Không thể tạo sự cố.', 'Unable to create incident.'));
     }
   };
 
@@ -359,7 +368,7 @@ export function AdminView() {
       method: 'PATCH',
       body: JSON.stringify({ status }),
     });
-    setNotice(`Đã cập nhật trạng thái sự cố ${id} → ${status}.`);
+    setNotice(tr(`Đã cập nhật trạng thái sự cố ${id} → ${status}.`, `Updated incident ${id} → ${status}.`));
     await load();
   };
 
@@ -368,7 +377,11 @@ export function AdminView() {
       method: 'POST',
       body: JSON.stringify({ decision, note: appealNotes[id] || '' }),
     });
-    setNotice(decision === 'approve' ? 'Đã chấp nhận kháng cáo và mở khóa tài khoản.' : 'Đã từ chối kháng cáo.');
+    setNotice(
+      decision === 'approve'
+        ? tr('Đã chấp nhận kháng cáo và mở khóa tài khoản.', 'Approved appeal and unsuspended account.')
+        : tr('Đã từ chối kháng cáo.', 'Rejected appeal.'),
+    );
     await load();
   };
 
@@ -380,7 +393,7 @@ export function AdminView() {
       body: JSON.stringify({ body: text }),
     });
     setReplyByTicket((prev) => ({ ...prev, [id]: '' }));
-    setNotice('Đã phản hồi ticket và gửi thông báo cho người dùng.');
+    setNotice(tr('Đã phản hồi ticket và gửi thông báo cho người dùng.', 'Replied to ticket and notified user.'));
     await load();
   };
 
@@ -400,7 +413,7 @@ export function AdminView() {
     });
     setBTitle('');
     setBMsg('');
-    setNotice(`Đã gửi thông báo đến ${res.sentCount} tài khoản.`);
+    setNotice(tr(`Đã gửi thông báo đến ${res.sentCount} tài khoản.`, `Sent broadcast to ${res.sentCount} accounts.`));
   };
 
   const publishTerms = async (e: React.FormEvent) => {
@@ -411,27 +424,27 @@ export function AdminView() {
       body: JSON.stringify(termsDraft),
     });
     setTermsDraft(res.terms);
-    setNotice(`Đã xuất bản Điều khoản phiên bản ${res.terms.version}.`);
+    setNotice(tr(`Đã xuất bản Điều khoản phiên bản ${res.terms.version}.`, `Published Terms version ${res.terms.version}.`));
   };
 
   const triggerBackup = async () => {
     const res = await apiRequest<{ backupFile: string }>('/api/admin/backup', {
       method: 'POST',
     });
-    setNotice(`Đã tạo bản sao lưu: ${res.backupFile}`);
+    setNotice(tr(`Đã tạo bản sao lưu: ${res.backupFile}`, `Created backup: ${res.backupFile}`));
   };
 
   const proxyPool = netOverview?.pool || [];
   const tabs: { id: AdminTab; label: string }[] = [
     { id: 'diagnostics', label: 'System Diagnostics' },
-    { id: 'users', label: `Tài khoản (${users.length})` },
-    { id: 'vms', label: `Máy ảo (${vms.length})` },
-    { id: 'proxies', label: `Network Management` },
+    { id: 'users', label: tr(`Tài khoản (${users.length})`, `Users (${users.length})`) },
+    { id: 'vms', label: tr(`Máy ảo (${vms.length})`, `VMs (${vms.length})`) },
+    { id: 'proxies', label: 'Network Management' },
     { id: 'abuse', label: `Abuse & Appeals (${incidents.length + appeals.filter((a) => a.status === 'pending').length})` },
-    { id: 'tickets', label: `Ticket (${tickets.length})` },
-    { id: 'errors', label: `Lỗi (${errors.length})` },
-    { id: 'terms', label: 'Điều khoản' },
-    { id: 'broadcast', label: 'Thông báo' },
+    { id: 'tickets', label: `Tickets (${tickets.length})` },
+    { id: 'errors', label: tr(`Lỗi (${errors.length})`, `Errors (${errors.length})`) },
+    { id: 'terms', label: tr('Điều khoản', 'Terms') },
+    { id: 'broadcast', label: tr('Thông báo', 'Broadcast') },
   ];
 
   return (
@@ -439,10 +452,13 @@ export function AdminView() {
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="font-display text-3xl font-semibold tracking-tight text-[#111827] dark:text-white">
-            Quản trị hệ thống
+            {tr('Quản trị hệ thống', 'System Administration')}
           </h1>
           <p className="mt-1 text-sm text-[#6B7280] dark:text-slate-400">
-            Chẩn đoán môi trường, quản lý mạng ProxyScrape, phát hiện lạm dụng, kháng cáo, ticket và audit logs.
+            {tr(
+              'Chẩn đoán môi trường, quản lý mạng ProxyScrape, phát hiện lạm dụng, kháng cáo, ticket và audit logs.',
+              'Environment diagnostics, ProxyScrape network management, abuse handling, appeals, tickets, and audit logs.',
+            )}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -452,7 +468,7 @@ export function AdminView() {
             className="inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-2 text-xs font-medium text-[#111827] shadow-[0_1px_3px_rgba(17,24,39,0.08)] dark:bg-white/10 dark:text-white"
           >
             <Save className="h-3.5 w-3.5" />
-            <span>Sao lưu DB</span>
+            <span>{tr('Sao lưu DB', 'Backup DB')}</span>
           </button>
           <button
             type="button"
@@ -460,7 +476,7 @@ export function AdminView() {
             className="inline-flex items-center gap-1.5 rounded-full bg-[#111827] px-4 py-2 text-xs font-medium text-white dark:bg-[#0A66FF]"
           >
             <RefreshCw className="h-3.5 w-3.5" />
-            <span>Làm mới</span>
+            <span>{tr('Làm mới', 'Refresh')}</span>
           </button>
         </div>
       </div>
@@ -473,7 +489,7 @@ export function AdminView() {
 
       <div
         role="tablist"
-        aria-label="Mục quản trị"
+        aria-label={tr('Mục quản trị', 'Admin sections')}
         className="inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-2xl bg-black/[0.05] p-1 dark:bg-white/[0.06]"
       >
         {tabs.map((t) => (
@@ -499,26 +515,26 @@ export function AdminView() {
         <div className="space-y-6">
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <div className="moon-card rounded-[20px] p-5">
-              <p className="text-xs text-[#6B7280] dark:text-slate-400">Chế độ ảo hóa</p>
+              <p className="text-xs text-[#6B7280] dark:text-slate-400">{tr('Chế độ ảo hóa', 'Virtualization mode')}</p>
               <p className="mt-1 font-mono text-sm font-semibold text-[#111827] dark:text-white">
                 {caps.recommendedRuntimeMode}
               </p>
             </div>
             <div className="moon-card rounded-[20px] p-5">
-              <p className="text-xs text-[#6B7280] dark:text-slate-400">Phương thức deploy</p>
+              <p className="text-xs text-[#6B7280] dark:text-slate-400">{tr('Phương thức deploy', 'Deploy method')}</p>
               <p className="mt-1 font-mono text-sm font-semibold text-[#111827] dark:text-white">
                 {caps.deployMethodDetected}
               </p>
             </div>
             <div className="moon-card rounded-[20px] p-5">
-              <p className="text-xs text-[#6B7280] dark:text-slate-400">CPU / RAM / Đĩa</p>
+              <p className="text-xs text-[#6B7280] dark:text-slate-400">{tr('CPU / RAM / Đĩa', 'CPU / RAM / Disk')}</p>
               <p className="mt-1 font-mono text-xs font-semibold tabular-nums text-[#111827] dark:text-white">
                 {caps.cpuCores}C · {caps.freeRamMb}/{caps.totalRamMb}MB
                 {caps.diskFreeMb !== null ? ` · ${(caps.diskFreeMb / 1024).toFixed(1)}GB free` : ''}
               </p>
             </div>
             <div className="moon-card rounded-[20px] p-5">
-              <p className="text-xs text-[#6B7280] dark:text-slate-400">Uptime máy chủ</p>
+              <p className="text-xs text-[#6B7280] dark:text-slate-400">{tr('Uptime máy chủ', 'Host uptime')}</p>
               <p className="mt-1 font-mono text-sm font-semibold tabular-nums text-[#111827] dark:text-white">
                 {formatUptime(caps.hostUptimeSeconds)}
               </p>
@@ -530,13 +546,14 @@ export function AdminView() {
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h2 className="font-display text-base font-semibold text-[#111827] dark:text-white">
-                    Thiết lập tự động môi trường QEMU &amp; Android Image
+                    {tr('Thiết lập tự động môi trường QEMU & Android Image', 'Automatic QEMU & Android Image Setup')}
                   </h2>
                   <p className="mt-0.5 text-xs text-[#6B7280] dark:text-slate-400">
-                    OS: {qemuSetup.os} ({qemuSetup.arch}) · PM: {qemuSetup.packageManager || '—'} ·
-                    Docker: {qemuSetup.dockerAvailable ? (qemuSetup.dockerRunning ? 'Đang chạy' : 'Đã cài (daemon tắt)') : 'Không có'} ·
-                    Quyền cài gói: {qemuSetup.hasPrivileges ? 'Có (root/sudo)' : 'Giới hạn'} ·
-                    Trạng thái: <strong className="text-[#0A66FF]">{qemuSetup.phase}</strong> ({qemuSetup.progressPercent}%)
+                    OS: {qemuSetup.os} ({qemuSetup.arch}) · PM: {qemuSetup.packageManager || '—'} ·{' '}
+                    Docker: {qemuSetup.dockerAvailable ? (qemuSetup.dockerRunning ? tr('Đang chạy', 'Running') : tr('Đã cài (daemon tắt)', 'Installed (daemon stopped)')) : tr('Không có', 'Unavailable')} ·{' '}
+                    {tr('Quyền cài gói:', 'Install privilege:')}{' '}
+                    {qemuSetup.hasPrivileges ? tr('Có (root/sudo)', 'Yes (root/sudo)') : tr('Giới hạn (dùng curl fallback)', 'Limited (curl fallback)')} ·{' '}
+                    {tr('Trạng thái:', 'Status:')} <strong className="text-[#0A66FF]">{qemuSetup.phase}</strong> ({qemuSetup.progressPercent}%)
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -558,7 +575,7 @@ export function AdminView() {
                     className="inline-flex items-center gap-1.5 rounded-full bg-[#0A66FF] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0052D6] disabled:opacity-50"
                   >
                     <Play className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>{qemuSetup.running ? 'Đang thiết lập...' : 'Retry Installation'}</span>
+                    <span>{qemuSetup.running ? tr('Đang thiết lập...', 'Setting up...') : 'Retry Installation'}</span>
                   </button>
                 </div>
               </div>
@@ -642,7 +659,7 @@ export function AdminView() {
                       key={`${line.timestamp}-${i}`}
                       className={line.level === 'error' ? 'text-red-400' : line.level === 'warn' ? 'text-amber-300' : 'text-slate-200'}
                     >
-                      [{new Date(line.timestamp).toLocaleTimeString('vi-VN')}] {line.message}
+                      [{new Date(line.timestamp).toLocaleTimeString(dateLocale)}] {line.message}
                     </p>
                   ))}
                 </div>
@@ -652,7 +669,7 @@ export function AdminView() {
 
           <div className="moon-card rounded-[24px] p-6">
             <h2 className="font-display text-base font-semibold text-[#111827] dark:text-white">
-              Kiểm tra chi tiết thành phần môi trường
+              {tr('Kiểm tra chi tiết thành phần môi trường', 'Environment Component Checks')}
             </h2>
             <p className="mt-1 text-xs text-[#6B7280] dark:text-slate-400">
               {caps.platform} ({caps.arch}) · Node {caps.nodeVersion} · npm {caps.npmVersion || '—'} · Bun {caps.bunVersion || '—'}
@@ -676,7 +693,7 @@ export function AdminView() {
                           : 'text-[#B91C1C] dark:text-red-400'
                     }`}
                   >
-                    {c.status === 'ok' ? 'OK' : c.status === 'warn' ? 'Tùy chọn' : 'Thiếu'}
+                    {c.status === 'ok' ? 'OK' : c.status === 'warn' ? tr('Tùy chọn', 'Optional') : tr('Thiếu', 'Missing')}
                   </span>
                 </div>
               ))}
@@ -691,11 +708,11 @@ export function AdminView() {
           <table className="w-full min-w-[820px] text-left text-sm">
             <thead>
               <tr className="border-b border-black/[0.06] text-xs text-[#6B7280] dark:border-white/[0.08] dark:text-slate-400">
-                <th className="py-2.5 pr-4">Tài khoản</th>
-                <th className="py-2.5 pr-4">Email / Loại</th>
+                <th className="py-2.5 pr-4">{tr('Tài khoản', 'Account')}</th>
+                <th className="py-2.5 pr-4">{tr('Email / Loại', 'Email / Type')}</th>
                 <th className="py-2.5 pr-4">Quota</th>
                 <th className="py-2.5 pr-4">CPU / RAM</th>
-                <th className="py-2.5 text-right">Tạm khóa (24h–30d)</th>
+                <th className="py-2.5 text-right">{tr('Tạm khóa (24h–30d)', 'Suspend (24h–30d)')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-black/[0.05] dark:divide-white/[0.08]">
@@ -706,17 +723,17 @@ export function AdminView() {
                     <p className="text-xs text-[#6B7280] dark:text-slate-400">@{u.username} · {u.role}</p>
                   </td>
                   <td className="py-3 pr-4 text-xs text-[#4B5563] dark:text-slate-300">
-                    {u.email || `Khách (${u.guestDaysRemaining ?? 30} ngày)`}
+                    {u.email || tr(`Khách (${u.guestDaysRemaining ?? 30} ngày)`, `Guest (${u.guestDaysRemaining ?? 30} days)`)}
                     {u.suspended && u.suspendedUntil && (
                       <p className="mt-0.5 text-[11px] text-[#B91C1C]">
-                        Khóa đến {new Date(u.suspendedUntil).toLocaleString('vi-VN')}
+                        {tr('Khóa đến', 'Suspended until')} {new Date(u.suspendedUntil).toLocaleString(dateLocale)}
                       </p>
                     )}
                   </td>
                   <td className="py-3 pr-4">
                     <input
                       type="number"
-                      aria-label={`Quota VM cho ${u.username}`}
+                      aria-label={tr(`Quota VM cho ${u.username}`, `VM quota for ${u.username}`)}
                       min={0}
                       max={50}
                       defaultValue={u.vmQuota}
@@ -728,7 +745,7 @@ export function AdminView() {
                     <div className="flex gap-1.5">
                       <input
                         type="number"
-                        aria-label={`CPU tối đa cho ${u.username}`}
+                        aria-label={tr(`CPU tối đa cho ${u.username}`, `Max CPU for ${u.username}`)}
                         min={1}
                         max={32}
                         defaultValue={u.maxCpuPerVm}
@@ -737,7 +754,7 @@ export function AdminView() {
                       />
                       <input
                         type="number"
-                        aria-label={`RAM tối đa cho ${u.username}`}
+                        aria-label={tr(`RAM tối đa cho ${u.username}`, `Max RAM for ${u.username}`)}
                         min={512}
                         max={65536}
                         step={512}
@@ -755,12 +772,12 @@ export function AdminView() {
                           onClick={() => void unsuspendUser(u.id)}
                           className="rounded-full bg-[#DCFCE7] px-3 py-1 text-xs font-medium text-[#15803D]"
                         >
-                          Mở khóa
+                          {tr('Mở khóa', 'Unsuspend')}
                         </button>
                       ) : (
                         <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
                           <input
-                            placeholder="Lý do..."
+                            placeholder={tr('Lý do...', 'Reason...')}
                             value={suspendReasonByUser[u.id] || ''}
                             onChange={(e) =>
                               setSuspendReasonByUser((p) => ({ ...p, [u.id]: e.target.value }))
@@ -768,7 +785,7 @@ export function AdminView() {
                             className="w-28 rounded-lg border border-black/[0.12] px-2 py-1 text-[11px] dark:border-white/10 dark:bg-white/[0.04] dark:text-white"
                           />
                           <select
-                            aria-label={`Thời gian tạm khóa ${u.username}`}
+                            aria-label={tr(`Thời gian tạm khóa ${u.username}`, `Suspension duration for ${u.username}`)}
                             value={suspendDurationByUser[u.id] || '24h'}
                             onChange={(e) =>
                               setSuspendDurationByUser((p) => ({
@@ -787,7 +804,7 @@ export function AdminView() {
                             onClick={() => void suspendUser(u.id)}
                             className="rounded-full bg-[#FEF2F2] px-3 py-1 text-xs font-medium text-[#B91C1C]"
                           >
-                            Tạm khóa
+                            {tr('Tạm khóa', 'Suspend')}
                           </button>
                         </div>
                       )
@@ -806,10 +823,10 @@ export function AdminView() {
           <table className="w-full min-w-[600px] text-left text-sm">
             <thead>
               <tr className="border-b border-black/[0.06] text-xs text-[#6B7280] dark:border-white/[0.08] dark:text-slate-400">
-                <th className="py-2 pr-4">Máy ảo</th>
-                <th className="py-2 pr-4">Chủ sở hữu</th>
-                <th className="py-2 pr-4">Cấu hình</th>
-                <th className="py-2 pr-4">Trạng thái</th>
+                <th className="py-2 pr-4">{tr('Máy ảo', 'CloudPhone')}</th>
+                <th className="py-2 pr-4">{tr('Chủ sở hữu', 'Owner')}</th>
+                <th className="py-2 pr-4">{tr('Cấu hình', 'Specs')}</th>
+                <th className="py-2 pr-4">{tr('Trạng thái', 'Status')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-black/[0.05] dark:divide-white/[0.08]">
@@ -845,31 +862,31 @@ export function AdminView() {
           {netOverview && (
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
               <div className="moon-card rounded-[20px] p-4">
-                <p className="text-xs text-[#6B7280] dark:text-slate-400">Tổng CloudPhone</p>
+                <p className="text-xs text-[#6B7280] dark:text-slate-400">{tr('Tổng CloudPhone', 'Total CloudPhones')}</p>
                 <p className="mt-1 font-mono text-xl font-semibold text-[#111827] dark:text-white">
                   {netOverview.summary.totalVms}
                 </p>
               </div>
               <div className="moon-card rounded-[20px] p-4">
-                <p className="text-xs text-[#6B7280] dark:text-slate-400">Đang gán Proxy</p>
+                <p className="text-xs text-[#6B7280] dark:text-slate-400">{tr('Đang gán Proxy', 'Assigned Proxies')}</p>
                 <p className="mt-1 font-mono text-xl font-semibold text-[#111827] dark:text-white">
                   {netOverview.summary.assignedCount}
                 </p>
               </div>
               <div className="moon-card rounded-[20px] p-4">
-                <p className="text-xs text-[#6B7280] dark:text-slate-400">Online xác minh</p>
+                <p className="text-xs text-[#6B7280] dark:text-slate-400">{tr('Online xác minh', 'Verified Online')}</p>
                 <p className="mt-1 font-mono text-xl font-semibold text-[#15803D] dark:text-emerald-400">
                   {netOverview.summary.onlineCount}
                 </p>
               </div>
               <div className="moon-card rounded-[20px] p-4">
-                <p className="text-xs text-[#6B7280] dark:text-slate-400">Lỗi kết nối</p>
+                <p className="text-xs text-[#6B7280] dark:text-slate-400">{tr('Lỗi kết nối', 'Connection Errors')}</p>
                 <p className="mt-1 font-mono text-xl font-semibold text-[#B91C1C] dark:text-red-400">
                   {netOverview.summary.errorCount}
                 </p>
               </div>
               <div className="moon-card rounded-[20px] p-4">
-                <p className="text-xs text-[#6B7280] dark:text-slate-400">Pool khả dụng</p>
+                <p className="text-xs text-[#6B7280] dark:text-slate-400">{tr('Pool khả dụng', 'Available Pool')}</p>
                 <p className="mt-1 font-mono text-xl font-semibold text-[#0A66FF]">
                   {netOverview.summary.poolCount}
                 </p>
@@ -882,10 +899,11 @@ export function AdminView() {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="font-display text-lg font-semibold text-[#111827] dark:text-white">
-                  Cấu hình Proxy Provider (ProxyScrape API v4)
+                  {tr('Cấu hình Proxy Provider (ProxyScrape API v4)', 'Proxy Provider Configuration (ProxyScrape API v4)')}
                 </h2>
                 <p className="mt-0.5 text-xs text-[#6B7280] dark:text-slate-400">
-                  {netOverview?.providerStatus.message} API Token luôn được lưu bí mật trên máy chủ.
+                  {netOverview?.providerStatus.message}{' '}
+                  {tr('API Token luôn được lưu bí mật trên máy chủ.', 'API tokens are always kept private on the server.')}
                 </p>
               </div>
               <label className="flex items-center gap-2 text-xs font-medium text-[#111827] dark:text-white">
@@ -895,7 +913,7 @@ export function AdminView() {
                   onChange={(e) => setProvEnabled(e.target.checked)}
                   className="h-4 w-4 accent-[#0A66FF]"
                 />
-                <span>Kích hoạt Provider</span>
+                <span>{tr('Kích hoạt Provider', 'Enable Provider')}</span>
               </label>
             </div>
 
@@ -907,7 +925,7 @@ export function AdminView() {
                     : 'bg-[#FFFBEB] text-[#92400E] dark:bg-amber-950/40 dark:text-amber-200'
                 }`}
               >
-                Kết quả kiểm tra gần nhất: {netOverview.providerConfig.lastTestMessage}
+                {tr('Kết quả kiểm tra gần nhất:', 'Last test result:')} {netOverview.providerConfig.lastTestMessage}
               </p>
             )}
             {proxyError && (
@@ -918,33 +936,33 @@ export function AdminView() {
 
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               <select
-                aria-label="Chế độ Proxy Provider"
+                aria-label={tr('Chế độ Proxy Provider', 'Proxy Provider mode')}
                 value={provMode}
                 onChange={(e) => setProvMode(e.target.value as ProxyProviderMode)}
                 className="rounded-xl border border-black/[0.12] bg-[#FAFAFB] px-3 py-2 text-xs dark:border-white/15 dark:bg-[#111827] dark:text-white"
               >
-                <option value="proxyscrape_free">ProxyScrape Free List v4 (không cần key)</option>
+                <option value="proxyscrape_free">{tr('ProxyScrape Free List v4 (không cần key)', 'ProxyScrape Free List v4 (no key required)')}</option>
                 <option value="proxyscrape_account">ProxyScrape Paid Account v4 (api-token)</option>
                 <option value="custom_url">Custom Provider URL</option>
               </select>
               <input
-                placeholder="Tên hiển thị (ProxyScrape)"
+                placeholder={tr('Tên hiển thị (ProxyScrape)', 'Display name (ProxyScrape)')}
                 value={provName}
                 onChange={(e) => setProvName(e.target.value)}
                 className="rounded-xl border border-black/[0.12] bg-[#FAFAFB] px-3 py-2 text-xs dark:border-white/15 dark:bg-white/[0.04] dark:text-white"
               />
               <select
-                aria-label="Giao thức mặc định"
+                aria-label={tr('Giao thức mặc định', 'Default protocol')}
                 value={provProtocol}
                 onChange={(e) => setProvProtocol(e.target.value as 'all' | 'http' | 'socks5')}
                 className="rounded-xl border border-black/[0.12] bg-[#FAFAFB] px-3 py-2 text-xs dark:border-white/15 dark:bg-[#111827] dark:text-white"
               >
-                <option value="all">Tất cả giao thức (HTTP/SOCKS5)</option>
+                <option value="all">{tr('Tất cả giao thức (HTTP/SOCKS5)', 'All protocols (HTTP/SOCKS5)')}</option>
                 <option value="http">HTTP</option>
                 <option value="socks5">SOCKS5</option>
               </select>
               <input
-                placeholder="Quốc gia (all hoặc mã 2 ký tự vd: us, vn)"
+                placeholder={tr('Quốc gia (all hoặc mã 2 ký tự vd: us, vn)', 'Country (all or 2-letter code e.g. us, vn)')}
                 value={provCountry}
                 onChange={(e) => setProvCountry(e.target.value)}
                 className="rounded-xl border border-black/[0.12] bg-[#FAFAFB] px-3 py-2 text-xs dark:border-white/15 dark:bg-white/[0.04] dark:text-white"
@@ -961,8 +979,8 @@ export function AdminView() {
                     type="password"
                     placeholder={
                       netOverview?.providerConfig.hasApiToken
-                        ? 'Đã lưu Token (để trống nếu giữ nguyên)'
-                        : 'Nhập ProxyScrape API Token'
+                        ? tr('Đã lưu Token (để trống nếu giữ nguyên)', 'Token saved (leave blank to keep)')
+                        : tr('Nhập ProxyScrape API Token', 'Enter ProxyScrape API Token')
                     }
                     value={provToken}
                     onChange={(e) => setProvToken(e.target.value)}
@@ -982,8 +1000,8 @@ export function AdminView() {
                     type="password"
                     placeholder={
                       netOverview?.providerConfig.hasApiToken
-                        ? 'Đã lưu Bearer Key (để trống nếu giữ nguyên)'
-                        : 'Bearer API Key (tùy chọn)'
+                        ? tr('Đã lưu Bearer Key (để trống nếu giữ nguyên)', 'Bearer key saved (leave blank to keep)')
+                        : tr('Bearer API Key (tùy chọn)', 'Bearer API Key (optional)')
                     }
                     value={provToken}
                     onChange={(e) => setProvToken(e.target.value)}
@@ -1000,13 +1018,13 @@ export function AdminView() {
                 onClick={() => void testProvider()}
                 className="rounded-full bg-[#F3F4F6] px-4 py-2 text-xs font-medium text-[#111827] hover:bg-[#E5E7EB] disabled:opacity-50 dark:bg-white/10 dark:text-white"
               >
-                {testingProvider ? 'Đang kiểm tra...' : 'Test kết nối API'}
+                {testingProvider ? tr('Đang kiểm tra...', 'Testing...') : tr('Test kết nối API', 'Test API connection')}
               </button>
               <button
                 type="submit"
                 className="rounded-full bg-[#0A66FF] px-5 py-2 text-xs font-semibold text-white hover:bg-[#0052D6]"
               >
-                Lưu cấu hình Provider
+                {tr('Lưu cấu hình Provider', 'Save Provider config')}
               </button>
             </div>
           </form>
@@ -1014,12 +1032,12 @@ export function AdminView() {
           {/* Proxy Pool CRUD */}
           <div className="moon-card rounded-[24px] p-6">
             <h2 className="font-display text-lg font-semibold text-[#111827] dark:text-white">
-              Quản lý Proxy Pool nội bộ
+              {tr('Quản lý Proxy Pool nội bộ', 'Internal Proxy Pool')}
             </h2>
             <form onSubmit={(e) => void addProxyToPool(e)} className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <input
                 required
-                placeholder="IP / Host công khai"
+                placeholder={tr('IP / Host công khai', 'Public IP / Host')}
                 value={pIp}
                 onChange={(e) => setPIp(e.target.value)}
                 className="rounded-xl border border-black/[0.12] bg-[#FAFAFB] px-3 py-2 text-xs dark:border-white/15 dark:bg-white/[0.04] dark:text-white"
@@ -1044,33 +1062,33 @@ export function AdminView() {
                 <option value="socks5">SOCKS5</option>
               </select>
               <input
-                placeholder="Quốc gia"
+                placeholder={tr('Quốc gia', 'Country')}
                 value={pCountry}
                 onChange={(e) => setPCountry(e.target.value)}
                 className="rounded-xl border border-black/[0.12] bg-[#FAFAFB] px-3 py-2 text-xs dark:border-white/15 dark:bg-white/[0.04] dark:text-white"
               />
               <input
-                placeholder="Nhà cung cấp"
+                placeholder={tr('Nhà cung cấp', 'Provider')}
                 value={pProvider}
                 onChange={(e) => setPProvider(e.target.value)}
                 className="rounded-xl border border-black/[0.12] bg-[#FAFAFB] px-3 py-2 text-xs dark:border-white/15 dark:bg-white/[0.04] dark:text-white"
               />
               <input
-                placeholder="Username (chỉ lưu máy chủ)"
+                placeholder={tr('Username (chỉ lưu máy chủ)', 'Username (server-only)')}
                 value={pUser}
                 onChange={(e) => setPUser(e.target.value)}
                 className="rounded-xl border border-black/[0.12] bg-[#FAFAFB] px-3 py-2 text-xs dark:border-white/15 dark:bg-white/[0.04] dark:text-white"
               />
               <input
                 type="password"
-                placeholder="Password (chỉ lưu máy chủ)"
+                placeholder={tr('Password (chỉ lưu máy chủ)', 'Password (server-only)')}
                 value={pPass}
                 onChange={(e) => setPPass(e.target.value)}
                 className="rounded-xl border border-black/[0.12] bg-[#FAFAFB] px-3 py-2 text-xs dark:border-white/15 dark:bg-white/[0.04] dark:text-white"
               />
               <input
                 type="date"
-                aria-label="Ngày hết hạn"
+                aria-label={tr('Ngày hết hạn', 'Expiration date')}
                 value={pExpires}
                 onChange={(e) => setPExpires(e.target.value)}
                 className="rounded-xl border border-black/[0.12] bg-[#FAFAFB] px-3 py-2 text-xs dark:border-white/15 dark:bg-white/[0.04] dark:text-white"
@@ -1080,24 +1098,27 @@ export function AdminView() {
                   type="submit"
                   className="rounded-full bg-[#111827] px-5 py-2 text-xs font-semibold text-white dark:bg-[#0A66FF]"
                 >
-                  Thêm vào Pool
+                  {tr('Thêm vào Pool', 'Add to Pool')}
                 </button>
               </div>
             </form>
             <div className="mt-4 overflow-x-auto">
               {proxyPool.length === 0 ? (
                 <p className="py-4 text-center text-xs text-[#6B7280] dark:text-slate-400">
-                  Proxy Pool nội bộ hiện trống. Hệ thống lấy IP thực từ ProxyScrape Provider phía trên.
+                  {tr(
+                    'Proxy Pool nội bộ hiện trống. Hệ thống lấy IP thực từ ProxyScrape Provider phía trên.',
+                    'Internal proxy pool is empty. Live IPs are fetched from the ProxyScrape provider above.',
+                  )}
                 </p>
               ) : (
                 <table className="w-full min-w-[600px] text-left text-xs">
                   <thead className="border-b border-black/[0.06] text-[#6B7280] dark:border-white/[0.08]">
                     <tr>
-                      <th className="py-2 pr-4">Địa chỉ</th>
-                      <th className="py-2 pr-4">Giao thức</th>
-                      <th className="py-2 pr-4">Quốc gia</th>
-                      <th className="py-2 pr-4">Trạng thái</th>
-                      <th className="py-2 text-right">Hành động</th>
+                      <th className="py-2 pr-4">{tr('Địa chỉ', 'Address')}</th>
+                      <th className="py-2 pr-4">{tr('Giao thức', 'Protocol')}</th>
+                      <th className="py-2 pr-4">{tr('Quốc gia', 'Country')}</th>
+                      <th className="py-2 pr-4">{tr('Trạng thái', 'Status')}</th>
+                      <th className="py-2 text-right">{tr('Hành động', 'Actions')}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-black/[0.05] dark:divide-white/[0.08]">
@@ -1114,7 +1135,7 @@ export function AdminView() {
                             className="inline-flex items-center gap-1 rounded-full bg-[#FEF2F2] px-3 py-1 text-[11px] font-medium text-[#B91C1C]"
                           >
                             <Trash2 className="h-3 w-3" />
-                            <span>Xóa</span>
+                            <span>{tr('Xóa', 'Delete')}</span>
                           </button>
                         </td>
                       </tr>
@@ -1129,30 +1150,32 @@ export function AdminView() {
           {netOverview && (
             <div className="moon-card overflow-x-auto rounded-[24px] p-5">
               <h3 className="font-display text-base font-semibold text-[#111827] dark:text-white">
-                Trạng thái mạng từng CloudPhone &amp; Lịch sử đổi IP
+                {tr('Trạng thái mạng từng CloudPhone & Lịch sử đổi IP', 'CloudPhone Network Status & IP History')}
               </h3>
               <table className="mt-3 w-full min-w-[680px] text-left text-xs">
                 <thead className="border-b border-black/[0.06] text-[#6B7280] dark:border-white/[0.08]">
                   <tr>
-                    <th className="py-2 pr-3">Máy ảo</th>
-                    <th className="py-2 pr-3">Chủ sở hữu</th>
+                    <th className="py-2 pr-3">{tr('Máy ảo', 'CloudPhone')}</th>
+                    <th className="py-2 pr-3">{tr('Chủ sở hữu', 'Owner')}</th>
                     <th className="py-2 pr-3">Proxy IP</th>
-                    <th className="py-2 pr-3">Outbound xác minh</th>
-                    <th className="py-2 pr-3">Trạng thái</th>
-                    <th className="py-2">Độ trễ</th>
+                    <th className="py-2 pr-3">{tr('Outbound xác minh', 'Verified outbound')}</th>
+                    <th className="py-2 pr-3">{tr('Trạng thái', 'Status')}</th>
+                    <th className="py-2">{tr('Độ trễ', 'Latency')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-black/[0.05] dark:divide-white/[0.08]">
                   {netOverview.vms.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="py-4 text-center text-[#6B7280]">Chưa có máy CloudPhone nào.</td>
+                      <td colSpan={6} className="py-4 text-center text-[#6B7280]">
+                        {tr('Chưa có máy CloudPhone nào.', 'No CloudPhones created yet.')}
+                      </td>
                     </tr>
                   ) : (
                     netOverview.vms.map((row) => (
                       <tr key={row.vmId}>
                         <td className="py-2.5 pr-3 font-mono text-[#0A66FF]">{row.displayId} · {row.name}</td>
                         <td className="py-2.5 pr-3">@{row.ownerUsername}</td>
-                        <td className="py-2.5 pr-3 font-mono">{row.currentIp || 'Chưa gán'}</td>
+                        <td className="py-2.5 pr-3 font-mono">{row.currentIp || tr('Chưa gán', 'Unassigned')}</td>
                         <td className="py-2.5 pr-3 font-mono">{row.outboundVerified ? row.outboundIp : '—'}</td>
                         <td className="py-2.5 pr-3">{row.networkStatus}{row.lastErrorCode ? ` (${row.lastErrorCode})` : ''}</td>
                         <td className="py-2.5 font-mono">{row.latencyMs !== null ? `${row.latencyMs}ms` : '—'}</td>
@@ -1165,7 +1188,10 @@ export function AdminView() {
               {netOverview.history.length > 0 && (
                 <div className="mt-5 border-t border-black/[0.06] pt-4 dark:border-white/[0.08]">
                   <h4 className="text-xs font-semibold text-[#111827] dark:text-white">
-                    Lịch sử đổi IP &amp; lỗi kết nối gần đây ({netOverview.history.length})
+                    {tr(
+                      `Lịch sử đổi IP & lỗi kết nối gần đây (${netOverview.history.length})`,
+                      `Recent IP switches & connection errors (${netOverview.history.length})`,
+                    )}
                   </h4>
                   <div className="mt-2 max-h-48 space-y-1.5 overflow-y-auto text-[11px]">
                     {netOverview.history.slice(0, 20).map((h) => (
@@ -1190,19 +1216,19 @@ export function AdminView() {
             <div className="flex items-center gap-2 text-[#B91C1C]">
               <ShieldAlert className="h-4 w-4" />
               <h2 className="font-display text-base font-semibold text-[#111827] dark:text-white">
-                Ghi nhận sự cố lạm dụng (Abuse Incident)
+                {tr('Ghi nhận sự cố lạm dụng (Abuse Incident)', 'Record Abuse Incident')}
               </h2>
             </div>
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <input
                 required
-                placeholder="User ID hoặc @username"
+                placeholder={tr('User ID hoặc @username', 'User ID or @username')}
                 value={incUser}
                 onChange={(e) => setIncUser(e.target.value)}
                 className="rounded-xl border border-black/[0.12] bg-[#FAFAFB] px-3 py-2 text-xs dark:border-white/15 dark:bg-white/[0.04] dark:text-white"
               />
               <input
-                placeholder="CloudPhone ID (tùy chọn)"
+                placeholder={tr('CloudPhone ID (tùy chọn)', 'CloudPhone ID (optional)')}
                 value={incVmId}
                 onChange={(e) => setIncVmId(e.target.value)}
                 className="rounded-xl border border-black/[0.12] bg-[#FAFAFB] px-3 py-2 text-xs dark:border-white/15 dark:bg-white/[0.04] dark:text-white"
@@ -1212,42 +1238,42 @@ export function AdminView() {
                 onChange={(e) => setIncCat(e.target.value)}
                 className="rounded-xl border border-black/[0.12] bg-[#FAFAFB] px-3 py-2 text-xs dark:border-white/15 dark:bg-[#111827] dark:text-white"
               >
-                <option value="crypto_mining">Đào tiền điện tử</option>
-                <option value="fake_accounts">Tạo tài khoản hàng loạt</option>
-                <option value="port_scanning">Quét cổng / mạng</option>
-                <option value="malware_phishing">Mã độc / Lừa đảo</option>
-                <option value="spam_ddos">Spam / Tấn công mạng</option>
-                <option value="resource_abuse">Lạm dụng tài nguyên</option>
-                <option value="abuse_other">Vi phạm khác</option>
+                <option value="crypto_mining">{tr('Đào tiền điện tử', 'Crypto mining')}</option>
+                <option value="fake_accounts">{tr('Tạo tài khoản hàng loạt', 'Bulk fake accounts')}</option>
+                <option value="port_scanning">{tr('Quét cổng / mạng', 'Port / network scanning')}</option>
+                <option value="malware_phishing">{tr('Mã độc / Lừa đảo', 'Malware / Phishing')}</option>
+                <option value="spam_ddos">{tr('Spam / Tấn công mạng', 'Spam / DDoS')}</option>
+                <option value="resource_abuse">{tr('Lạm dụng tài nguyên', 'Resource abuse')}</option>
+                <option value="abuse_other">{tr('Vi phạm khác', 'Other violation')}</option>
               </select>
               <select
                 value={incSeverity}
                 onChange={(e) => setIncSeverity(e.target.value as 'low' | 'medium' | 'high' | 'critical')}
                 className="rounded-xl border border-black/[0.12] bg-[#FAFAFB] px-3 py-2 text-xs dark:border-white/15 dark:bg-[#111827] dark:text-white"
               >
-                <option value="low">Mức độ: Thấp</option>
-                <option value="medium">Mức độ: Trung bình</option>
-                <option value="high">Mức độ: Cao</option>
-                <option value="critical">Mức độ: Nghiêm trọng</option>
+                <option value="low">{tr('Mức độ: Thấp', 'Severity: Low')}</option>
+                <option value="medium">{tr('Mức độ: Trung bình', 'Severity: Medium')}</option>
+                <option value="high">{tr('Mức độ: Cao', 'Severity: High')}</option>
+                <option value="critical">{tr('Mức độ: Nghiêm trọng', 'Severity: Critical')}</option>
               </select>
             </div>
             <input
               required
-              placeholder="Tóm tắt hành vi vi phạm..."
+              placeholder={tr('Tóm tắt hành vi vi phạm...', 'Summary of violation...')}
               value={incSummary}
               onChange={(e) => setIncSummary(e.target.value)}
               className="w-full rounded-xl border border-black/[0.12] bg-[#FAFAFB] px-3 py-2 text-xs dark:border-white/15 dark:bg-white/[0.04] dark:text-white"
             />
             <textarea
               rows={2}
-              placeholder="Bằng chứng / logs liên quan..."
+              placeholder={tr('Bằng chứng / logs liên quan...', 'Related evidence / logs...')}
               value={incEvidence}
               onChange={(e) => setIncEvidence(e.target.value)}
               className="w-full rounded-xl border border-black/[0.12] bg-[#FAFAFB] px-3 py-2 text-xs dark:border-white/15 dark:bg-white/[0.04] dark:text-white"
             />
             <div className="flex justify-end">
               <button type="submit" className="rounded-full bg-[#B91C1C] px-5 py-2 text-xs font-semibold text-white">
-                Tạo Incident
+                {tr('Tạo Incident', 'Create Incident')}
               </button>
             </div>
           </form>
@@ -1255,10 +1281,12 @@ export function AdminView() {
           {/* Incidents */}
           <div className="moon-card space-y-3 rounded-[24px] p-5">
             <h3 className="font-display text-base font-semibold text-[#111827] dark:text-white">
-              Danh sách Sự cố ({incidents.length})
+              {tr(`Danh sách Sự cố (${incidents.length})`, `Incidents (${incidents.length})`)}
             </h3>
             {incidents.length === 0 ? (
-              <p className="text-xs text-[#6B7280] dark:text-slate-400">Chưa có sự cố lạm dụng nào.</p>
+              <p className="text-xs text-[#6B7280] dark:text-slate-400">
+                {tr('Chưa có sự cố lạm dụng nào.', 'No abuse incidents recorded.')}
+              </p>
             ) : (
               incidents.map((inc) => (
                 <div key={inc.id} className="rounded-2xl bg-[#F5F5F7] p-4 text-xs dark:bg-white/[0.04] space-y-1.5">
@@ -1267,7 +1295,7 @@ export function AdminView() {
                       {inc.id} · @{inc.username}{inc.vmDisplayId ? ` · ${inc.vmDisplayId}` : ''} · {inc.severity}
                     </span>
                     <select
-                      aria-label={`Trạng thái sự cố ${inc.id}`}
+                      aria-label={tr(`Trạng thái sự cố ${inc.id}`, `Incident status ${inc.id}`)}
                       value={inc.status}
                       onChange={(e) => void updateIncidentStatus(inc.id, e.target.value as AbuseIncidentStatus)}
                       className="rounded-lg border border-black/[0.1] bg-white px-2.5 py-1 text-[11px] dark:border-white/10 dark:bg-[#111827] dark:text-white"
@@ -1279,7 +1307,11 @@ export function AdminView() {
                     </select>
                   </div>
                   <p className="font-medium text-[#111827] dark:text-white">{inc.summary}</p>
-                  {inc.evidence && <p className="text-[#4B5563] dark:text-slate-300">Bằng chứng: {inc.evidence}</p>}
+                  {inc.evidence && (
+                    <p className="text-[#4B5563] dark:text-slate-300">
+                      {tr('Bằng chứng:', 'Evidence:')} {inc.evidence}
+                    </p>
+                  )}
                 </div>
               ))
             )}
@@ -1288,10 +1320,12 @@ export function AdminView() {
           {/* Appeals Queue */}
           <div className="moon-card space-y-3 rounded-[24px] p-5">
             <h3 className="font-display text-base font-semibold text-[#111827] dark:text-white">
-              Yêu cầu Kháng cáo ({appeals.length})
+              {tr(`Yêu cầu Kháng cáo (${appeals.length})`, `Appeals (${appeals.length})`)}
             </h3>
             {appeals.length === 0 ? (
-              <p className="text-xs text-[#6B7280] dark:text-slate-400">Chưa có yêu cầu kháng cáo nào.</p>
+              <p className="text-xs text-[#6B7280] dark:text-slate-400">
+                {tr('Chưa có yêu cầu kháng cáo nào.', 'No appeal requests yet.')}
+              </p>
             ) : (
               appeals.map((a) => (
                 <div key={a.id} className="space-y-2 rounded-2xl bg-[#F5F5F7] p-4 text-xs dark:bg-white/[0.04]">
@@ -1299,14 +1333,18 @@ export function AdminView() {
                     <span className="font-mono font-semibold text-[#0A66FF]">
                       {a.id} · @{a.username} · {a.status}
                     </span>
-                    <span className="text-[#6B7280]">{new Date(a.createdAt).toLocaleString('vi-VN')}</span>
+                    <span className="text-[#6B7280]">{new Date(a.createdAt).toLocaleString(dateLocale)}</span>
                   </div>
                   <p className="text-[#111827] dark:text-white">{a.reason}</p>
-                  {a.evidence && <p className="text-[#4B5563] dark:text-slate-300">Bằng chứng: {a.evidence}</p>}
+                  {a.evidence && (
+                    <p className="text-[#4B5563] dark:text-slate-300">
+                      {tr('Bằng chứng:', 'Evidence:')} {a.evidence}
+                    </p>
+                  )}
                   {a.status === 'pending' && (
                     <div className="flex flex-wrap items-center gap-2 pt-1">
                       <input
-                        placeholder="Ghi chú xử lý..."
+                        placeholder={tr('Ghi chú xử lý...', 'Review note...')}
                         value={appealNotes[a.id] || ''}
                         onChange={(e) => setAppealNotes((p) => ({ ...p, [a.id]: e.target.value }))}
                         className="flex-1 rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 text-xs dark:border-white/10 dark:bg-[#0F172A] dark:text-white"
@@ -1316,14 +1354,14 @@ export function AdminView() {
                         onClick={() => void reviewAppeal(a.id, 'approve')}
                         className="rounded-full bg-[#15803D] px-3.5 py-1.5 text-[11px] font-semibold text-white"
                       >
-                        Chấp nhận &amp; Mở khóa
+                        {tr('Chấp nhận & Mở khóa', 'Approve & Unsuspend')}
                       </button>
                       <button
                         type="button"
                         onClick={() => void reviewAppeal(a.id, 'reject')}
                         className="rounded-full bg-[#B91C1C] px-3.5 py-1.5 text-[11px] font-semibold text-white"
                       >
-                        Từ chối
+                        {tr('Từ chối', 'Reject')}
                       </button>
                     </div>
                   )}
@@ -1339,12 +1377,14 @@ export function AdminView() {
             </h3>
             <div className="max-h-64 space-y-1.5 overflow-y-auto text-[11px]">
               {auditLogs.length === 0 ? (
-                <p className="text-[#6B7280] dark:text-slate-400">Chưa có hành động quản trị nào được ghi.</p>
+                <p className="text-[#6B7280] dark:text-slate-400">
+                  {tr('Chưa có hành động quản trị nào được ghi.', 'No admin actions logged yet.')}
+                </p>
               ) : (
                 auditLogs.map((log) => (
                   <p key={log.id} className="rounded-lg bg-[#F5F5F7] px-3 py-1.5 dark:bg-white/[0.04]">
                     <span className="font-mono text-[#6B7280]">
-                      [{new Date(log.timestamp).toLocaleString('vi-VN')}]
+                      [{new Date(log.timestamp).toLocaleString(dateLocale)}]
                     </span>{' '}
                     <strong className="text-[#111827] dark:text-white">@{log.actorUsername}</strong>{' '}
                     <span className="font-mono text-[#0A66FF]">{log.action}</span> — {log.detail}
@@ -1361,7 +1401,7 @@ export function AdminView() {
         <div className="space-y-4">
           {tickets.length === 0 ? (
             <div className="moon-card rounded-[24px] p-10 text-center text-sm text-[#6B7280] dark:text-slate-400">
-              Chưa có Support Ticket nào.
+              {tr('Chưa có Support Ticket nào.', 'No support tickets yet.')}
             </div>
           ) : (
             tickets.map((t) => (
@@ -1376,11 +1416,11 @@ export function AdminView() {
                       {t.subject}
                     </h3>
                     <p className="text-xs text-[#6B7280] dark:text-slate-400">
-                      Gửi bởi {t.displayName} (@{t.username})
+                      {tr(`Gửi bởi ${t.displayName} (@${t.username})`, `Submitted by ${t.displayName} (@${t.username})`)}
                     </p>
                   </div>
                   <select
-                    aria-label={`Trạng thái ticket ${t.code}`}
+                    aria-label={tr(`Trạng thái ticket ${t.code}`, `Ticket status ${t.code}`)}
                     value={t.status}
                     onChange={(e) => void changeTicketStatus(t.id, e.target.value as TicketStatus)}
                     className="rounded-xl border border-black/[0.12] bg-[#FAFAFB] px-3 py-1.5 text-xs font-medium dark:border-white/10 dark:bg-white/[0.05] dark:text-white"
@@ -1408,7 +1448,7 @@ export function AdminView() {
                     onChange={(e) =>
                       setReplyByTicket((prev) => ({ ...prev, [t.id]: e.target.value }))
                     }
-                    placeholder="Phản hồi với tư cách Admin..."
+                    placeholder={tr('Phản hồi với tư cách Admin...', 'Reply as Admin...')}
                     className="flex-1 rounded-xl border border-black/[0.12] px-3 py-2 text-xs dark:border-white/10 dark:bg-white/[0.04] dark:text-white"
                   />
                   <button
@@ -1416,7 +1456,7 @@ export function AdminView() {
                     onClick={() => void replyTicket(t.id)}
                     className="rounded-full bg-[#111827] px-4 py-2 text-xs font-medium text-white dark:bg-[#0A66FF]"
                   >
-                    Trả lời
+                    {tr('Trả lời', 'Reply')}
                   </button>
                 </div>
               </div>
@@ -1430,7 +1470,7 @@ export function AdminView() {
         <div className="moon-card space-y-3 rounded-[24px] p-5">
           {errors.length === 0 ? (
             <p className="py-6 text-center text-sm text-[#6B7280] dark:text-slate-400">
-              Chưa ghi nhận lỗi hệ thống nào.
+              {tr('Chưa ghi nhận lỗi hệ thống nào.', 'No system errors recorded.')}
             </p>
           ) : (
             errors.map((e) => (
@@ -1442,12 +1482,12 @@ export function AdminView() {
                   · {e.name} · {e.task}
                   {e.vmDisplayId ? ` · ${e.vmDisplayId}` : ''} ·{' '}
                   <span className="tabular-nums text-[#6B7280] dark:text-slate-400">
-                    {new Date(e.timestamp).toLocaleString('vi-VN')}
+                    {new Date(e.timestamp).toLocaleString(dateLocale)}
                   </span>
                 </summary>
                 <div className="mt-3 space-y-1.5 text-[#374151] dark:text-slate-300">
-                  <p><strong>Nguyên nhân gốc:</strong> {e.cause}</p>
-                  <p><strong>Thông điệp:</strong> {e.message}</p>
+                  <p><strong>{tr('Nguyên nhân gốc:', 'Root cause:')}</strong> {e.cause}</p>
+                  <p><strong>{tr('Thông điệp:', 'Message:')}</strong> {e.message}</p>
                   {e.vmDisplayId && <p><strong>CloudPhone ID:</strong> {e.vmDisplayId}</p>}
                   {e.stack && (
                     <pre className="mt-2 overflow-x-auto rounded-lg bg-[#0F172A] p-3 font-mono text-[11px] text-[#E2E8F0]">
@@ -1467,30 +1507,33 @@ export function AdminView() {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="font-display text-lg font-semibold text-[#111827] dark:text-white">
-                Quản lý Điều khoản Moon Studio (/terms)
+                {tr('Quản lý Điều khoản Moon Studio (/terms)', 'Manage Moon Studio Terms (/terms)')}
               </h2>
               <p className="text-xs text-[#6B7280] dark:text-slate-400">
-                Thay đổi sẽ được lưu trực tiếp và hiển thị tại trang /terms công khai.
+                {tr(
+                  'Thay đổi sẽ được lưu trực tiếp và hiển thị tại trang /terms công khai.',
+                  'Changes are saved immediately and published to the public /terms page.',
+                )}
               </p>
             </div>
             <button
               type="submit"
               className="rounded-full bg-[#0A66FF] px-5 py-2 text-xs font-medium text-white hover:bg-[#0052D6]"
             >
-              Xuất bản phiên bản mới
+              {tr('Xuất bản phiên bản mới', 'Publish new version')}
             </button>
           </div>
           <div className="grid gap-3 sm:grid-cols-3">
             <input
               type="text"
-              aria-label="Phiên bản điều khoản"
+              aria-label={tr('Phiên bản điều khoản', 'Terms version')}
               value={termsDraft.version}
               onChange={(e) => setTermsDraft({ ...termsDraft, version: e.target.value })}
               className="rounded-xl border border-black/[0.12] bg-[#FAFAFB] px-3 py-2 font-mono text-xs dark:border-white/10 dark:bg-white/[0.04] dark:text-white"
             />
             <input
               type="text"
-              aria-label="Tiêu đề điều khoản"
+              aria-label={tr('Tiêu đề điều khoản', 'Terms title')}
               value={termsDraft.title}
               onChange={(e) => setTermsDraft({ ...termsDraft, title: e.target.value })}
               className="sm:col-span-2 rounded-xl border border-black/[0.12] bg-[#FAFAFB] px-3 py-2 text-xs dark:border-white/10 dark:bg-white/[0.04] dark:text-white"
@@ -1529,20 +1572,20 @@ export function AdminView() {
       {tab === 'broadcast' && (
         <form onSubmit={sendBroadcast} className="moon-card max-w-xl space-y-4 rounded-[24px] p-6">
           <h2 className="font-display text-lg font-semibold text-[#111827] dark:text-white">
-            Gửi thông báo toàn hệ thống
+            {tr('Gửi thông báo toàn hệ thống', 'Send System Broadcast')}
           </h2>
           <input
             type="text"
             value={bTitle}
             onChange={(e) => setBTitle(e.target.value)}
-            placeholder="Tiêu đề thông báo"
+            placeholder={tr('Tiêu đề thông báo', 'Notification title')}
             className="w-full rounded-xl border border-black/[0.12] bg-[#FAFAFB] px-3.5 py-2.5 text-sm dark:border-white/10 dark:bg-white/[0.04] dark:text-white"
           />
           <textarea
             rows={4}
             value={bMsg}
             onChange={(e) => setBMsg(e.target.value)}
-            placeholder="Nội dung thông báo..."
+            placeholder={tr('Nội dung thông báo...', 'Notification message...')}
             className="w-full rounded-xl border border-black/[0.12] bg-[#FAFAFB] px-3.5 py-2.5 text-sm dark:border-white/10 dark:bg-white/[0.04] dark:text-white"
           />
           <button
@@ -1550,7 +1593,7 @@ export function AdminView() {
             className="inline-flex items-center gap-2 rounded-full bg-[#0A66FF] px-6 py-2.5 text-sm font-medium text-white"
           >
             <Send className="h-4 w-4" />
-            <span>Gửi thông báo</span>
+            <span>{tr('Gửi thông báo', 'Send broadcast')}</span>
           </button>
         </form>
       )}

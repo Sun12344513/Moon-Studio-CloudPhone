@@ -25,6 +25,7 @@ import type {
   VmInstance,
 } from './shared/types';
 import { apiRequest, createWebSocketConnection, setAuthToken } from './lib/api';
+import { useLanguage } from './lib/i18n';
 import { applyThemePreference, readStoredTheme } from './lib/preferences';
 import { AdminView } from './components/AdminView';
 import { type AuthMode, AuthScreen } from './components/AuthScreen';
@@ -53,6 +54,7 @@ function getInitialRoute(): RoutePath {
 }
 
 export default function App() {
+  const { lang, isEn, setLang, toggleLang, tr } = useLanguage();
   const [route, setRoute] = useState<RoutePath>(getInitialRoute);
   const [booting, setBooting] = useState(true);
   const [capabilities, setCapabilities] = useState<SystemCapabilities | null>(null);
@@ -198,6 +200,12 @@ export default function App() {
           if (meRes.user.preferences?.theme) {
             setThemePref(meRes.user.preferences.theme);
           }
+          if (
+            meRes.user.preferences?.language &&
+            (meRes.user.onboarding?.completed || meRes.user.onboarding?.languageSelected)
+          ) {
+            setLang(meRes.user.preferences.language);
+          }
           await refreshData();
         }
       } catch {
@@ -331,6 +339,12 @@ export default function App() {
     if (nextUser.preferences?.theme) {
       setThemePref(nextUser.preferences.theme);
     }
+    if (
+      nextUser.preferences?.language &&
+      (nextUser.onboarding?.completed || nextUser.onboarding?.languageSelected)
+    ) {
+      setLang(nextUser.preferences.language);
+    }
   };
 
   const handleAuthenticated = async (authedUser: PublicUser) => {
@@ -376,7 +390,11 @@ export default function App() {
     });
     setVms((prev) => [res.vm, ...prev]);
     await refreshData();
-    showToast(`Đã tạo "${res.vm.name}" (${res.vm.displayId}).`);
+    showToast(
+      isEn
+        ? `Created "${res.vm.name}" (${res.vm.displayId}).`
+        : `Đã tạo "${res.vm.name}" (${res.vm.displayId}).`,
+    );
   };
 
   const handleStartVm = async (id: string) => {
@@ -404,7 +422,7 @@ export default function App() {
       setActiveVmId(null);
       setView('dashboard');
     }
-    showToast('Đã xóa máy CloudPhone.');
+    showToast(tr('Đã xóa máy CloudPhone.', 'CloudPhone deleted.'));
   };
 
   const handleSendInput = useCallback(
@@ -450,6 +468,22 @@ export default function App() {
     [activeVmId],
   );
 
+  const handleToggleQuickLang = async () => {
+    const next = lang === 'en' ? 'vi' : 'en';
+    setLang(next);
+    if (user) {
+      try {
+        const res = await apiRequest<{ user: PublicUser }>('/api/account/preferences', {
+          method: 'PATCH',
+          body: JSON.stringify({ language: next }),
+        });
+        setUser(res.user);
+      } catch {
+        // Keep local language even if offline
+      }
+    }
+  };
+
   const handleToggleQuickTheme = async () => {
     const next: ThemePreference = document.documentElement.classList.contains('dark')
       ? 'light'
@@ -486,7 +520,7 @@ export default function App() {
     return (
       <DocsPage
         onBack={() => navigateRoute('/')}
-        backLabel={user ? 'Quay lại ứng dụng' : 'Về trang chủ'}
+        backLabel={user ? tr('Quay lại ứng dụng', 'Back to app') : tr('Về trang chủ', 'Back to home')}
         onOpenTerms={() => navigateRoute('/terms')}
       />
     );
@@ -497,7 +531,11 @@ export default function App() {
       <TermsPage
         onBack={() => navigateRoute('/')}
         backLabel={
-          user && !user.onboarding?.completed ? 'Quay lại thiết lập' : user ? 'Quay lại ứng dụng' : 'Về trang chủ'
+          user && !user.onboarding?.completed
+            ? tr('Quay lại thiết lập', 'Back to setup')
+            : user
+              ? tr('Quay lại ứng dụng', 'Back to app')
+              : tr('Về trang chủ', 'Back to home')
         }
         onOpenDocs={() => navigateRoute('/docs')}
       />
@@ -549,7 +587,11 @@ export default function App() {
         termsVersion={termsVersion}
         onCompleted={(u) => {
           handleUserUpdated(u);
-          showToast('Chào mừng đến với Moon Studio CloudPhone!');
+          showToast(
+            u.preferences?.language === 'en'
+              ? 'Welcome to Moon Studio CloudPhone!'
+              : 'Chào mừng đến với Moon Studio CloudPhone!',
+          );
         }}
         onOpenTerms={() => navigateRoute('/terms')}
       />
@@ -559,13 +601,13 @@ export default function App() {
   const activeVm = vms.find((v) => v.id === activeVmId) || null;
 
   const navItems: { id: AppView; label: string; icon: typeof LayoutDashboard; badge?: number }[] = [
-    { id: 'dashboard', label: 'Tổng quan', icon: LayoutDashboard },
-    { id: 'support', label: 'Hỗ trợ', icon: HelpCircle },
-    { id: 'notifications', label: 'Thông báo', icon: Bell, badge: unreadCount },
-    { id: 'settings', label: 'Cài đặt', icon: Settings },
+    { id: 'dashboard', label: tr('Tổng quan', 'Dashboard'), icon: LayoutDashboard },
+    { id: 'support', label: tr('Hỗ trợ', 'Support'), icon: HelpCircle },
+    { id: 'notifications', label: tr('Thông báo', 'Notifications'), icon: Bell, badge: unreadCount },
+    { id: 'settings', label: tr('Cài đặt', 'Settings'), icon: Settings },
   ];
   if (user.role === 'admin') {
-    navItems.push({ id: 'admin', label: 'Quản trị', icon: ShieldCheck });
+    navItems.push({ id: 'admin', label: tr('Quản trị', 'Admin'), icon: ShieldCheck });
   }
 
   const selectNav = (id: AppView) => {
@@ -620,7 +662,7 @@ export default function App() {
               className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-[#6B7280] hover:bg-[#FAFAFB] hover:text-[#111827] dark:text-slate-400 dark:hover:bg-white/[0.05] dark:hover:text-white"
             >
               <BookOpen className="h-4 w-4" aria-hidden="true" />
-              <span>Tài liệu (/docs)</span>
+              <span>{tr('Tài liệu (/docs)', 'Docs (/docs)')}</span>
             </button>
             <button
               type="button"
@@ -628,7 +670,7 @@ export default function App() {
               className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-[#6B7280] hover:bg-[#FAFAFB] hover:text-[#111827] dark:text-slate-400 dark:hover:bg-white/[0.05] dark:hover:text-white"
             >
               <FileText className="h-4 w-4" aria-hidden="true" />
-              <span>Điều khoản (/terms)</span>
+              <span>{tr('Điều khoản (/terms)', 'Terms (/terms)')}</span>
             </button>
           </div>
         </nav>
@@ -660,7 +702,7 @@ export default function App() {
             className="mt-3 flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium text-[#4B5563] hover:bg-[#FEF2F2] hover:text-[#B91C1C] dark:text-slate-400 dark:hover:bg-red-950/40 dark:hover:text-red-300"
           >
             <LogOut className="h-4 w-4" aria-hidden="true" />
-            <span>Đăng xuất</span>
+            <span>{tr('Đăng xuất', 'Sign out')}</span>
           </button>
         </div>
       </aside>
@@ -671,7 +713,7 @@ export default function App() {
           <div className="flex items-center gap-3">
             <button
               type="button"
-              aria-label="Mở menu"
+              aria-label={tr('Mở menu', 'Open menu')}
               onClick={() => setMobileMenuOpen(true)}
               className="rounded-lg p-1.5 text-[#111827] lg:hidden dark:text-white"
             >
@@ -685,21 +727,30 @@ export default function App() {
               {view === 'vm' && activeVm
                 ? `CloudPhone / ${activeVm.displayId} · ${activeVm.name}`
                 : view === 'dashboard'
-                  ? 'Tổng quan CloudPhone'
+                  ? tr('Tổng quan CloudPhone', 'CloudPhone Dashboard')
                   : view === 'support'
-                    ? 'Hỗ trợ'
+                    ? tr('Hỗ trợ', 'Support')
                     : view === 'notifications'
-                      ? 'Thông báo'
+                      ? tr('Thông báo', 'Notifications')
                       : view === 'settings'
-                        ? 'Cài đặt'
-                        : 'Quản trị'}
+                        ? tr('Cài đặt', 'Settings')
+                        : tr('Quản trị', 'Admin')}
             </span>
           </div>
 
           <div className="flex items-center gap-2">
             <button
               type="button"
-              aria-label="Chuyển giao diện sáng tối"
+              onClick={() => void handleToggleQuickLang()}
+              aria-label={tr('Chuyển sang Tiếng Anh', 'Switch to Vietnamese')}
+              title={tr('Chuyển sang Tiếng Anh', 'Switch to Vietnamese')}
+              className="inline-flex h-8 items-center justify-center rounded-full bg-white px-2.5 text-[11px] font-semibold uppercase tracking-wide text-[#111827] shadow-[0_1px_3px_rgba(17,24,39,0.08)] hover:bg-[#F3F4F6] dark:bg-white/10 dark:text-white dark:hover:bg-white/15"
+            >
+              {lang === 'en' ? 'EN' : 'VI'}
+            </button>
+            <button
+              type="button"
+              aria-label={tr('Chuyển giao diện sáng tối', 'Toggle light/dark theme')}
               onClick={() => void handleToggleQuickTheme()}
               className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-white text-[#111827] shadow-[0_1px_3px_rgba(17,24,39,0.08)] hover:bg-[#F3F4F6] dark:bg-white/10 dark:text-white dark:hover:bg-white/15"
             >
@@ -708,7 +759,11 @@ export default function App() {
             </button>
             <button
               type="button"
-              aria-label={`Thông báo (${unreadCount} chưa đọc)`}
+              aria-label={
+                isEn
+                  ? `Notifications (${unreadCount} unread)`
+                  : `Thông báo (${unreadCount} chưa đọc)`
+              }
               onClick={() => setView('notifications')}
               className="relative inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1.5 text-xs font-medium text-[#111827] shadow-[0_1px_3px_rgba(17,24,39,0.08)] hover:bg-[#F3F4F6] dark:bg-white/10 dark:text-white dark:hover:bg-white/15"
             >
@@ -736,7 +791,7 @@ export default function App() {
                 </div>
                 <button
                   type="button"
-                  aria-label="Đóng menu"
+                  aria-label={tr('Đóng menu', 'Close menu')}
                   onClick={() => setMobileMenuOpen(false)}
                   className="p-1 text-[#6B7280] dark:text-slate-400"
                 >
@@ -774,7 +829,7 @@ export default function App() {
                   className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-medium text-[#374151] hover:bg-[#F5F5F7] dark:text-slate-200 dark:hover:bg-white/10"
                 >
                   <BookOpen className="h-4 w-4" />
-                  <span>Tài liệu</span>
+                  <span>{tr('Tài liệu', 'Docs')}</span>
                 </button>
                 <button
                   type="button"
@@ -785,7 +840,7 @@ export default function App() {
                   className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-medium text-[#374151] hover:bg-[#F5F5F7] dark:text-slate-200 dark:hover:bg-white/10"
                 >
                   <FileText className="h-4 w-4" />
-                  <span>Điều khoản</span>
+                  <span>{tr('Điều khoản', 'Terms')}</span>
                 </button>
               </nav>
               <button
@@ -794,7 +849,7 @@ export default function App() {
                 className="flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium text-[#B91C1C] dark:text-red-400"
               >
                 <LogOut className="h-4 w-4" />
-                <span>Đăng xuất</span>
+                <span>{tr('Đăng xuất', 'Sign out')}</span>
               </button>
             </div>
           </div>
@@ -925,7 +980,12 @@ export default function App() {
             setView('vm');
           }}
           onKeptCurrent={() =>
-            showToast('Đã giữ nguyên IP hiện tại. Moon Studio sẽ không tự động đổi IP.')
+            showToast(
+              tr(
+                'Đã giữ nguyên IP hiện tại. Moon Studio sẽ không tự động đổi IP.',
+                'Current IP kept. Moon Studio will not rotate your IP automatically.',
+              ),
+            )
           }
         />
       )}

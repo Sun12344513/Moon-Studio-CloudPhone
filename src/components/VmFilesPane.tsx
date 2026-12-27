@@ -12,6 +12,7 @@ import {
 import type { ApkInstallJob, FileEntry, VmInstance } from '../shared/types';
 import { formatBytes, toBreadcrumbLabel } from '../shared/validation';
 import { apiRequest } from '../lib/api';
+import { useLanguage } from '../lib/i18n';
 
 interface VmFilesPaneProps {
   vm: VmInstance;
@@ -19,6 +20,7 @@ interface VmFilesPaneProps {
 }
 
 export function VmFilesPane({ vm, onVmUpdated }: VmFilesPaneProps) {
+  const { tr } = useLanguage();
   const [relativePath, setRelativePath] = useState('Download');
   const [androidPath, setAndroidPath] = useState('/storage/emulated/0/Download');
   const [entries, setEntries] = useState<FileEntry[]>([]);
@@ -47,11 +49,12 @@ export function VmFilesPane({ vm, onVmUpdated }: VmFilesPaneProps) {
     } catch (err) {
       setFeedback({
         kind: 'err',
-        text: err instanceof Error ? err.message : 'Không thể đọc thư mục.',
+        text: err instanceof Error ? err.message : tr('Không thể đọc thư mục.', 'Unable to read folder.'),
       });
     } finally {
       setLoading(false);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vm.id]);
 
   useEffect(() => {
@@ -93,14 +96,17 @@ export function VmFilesPane({ vm, onVmUpdated }: VmFilesPaneProps) {
       } else {
         setFeedback({
           kind: 'ok',
-          text: `Đã upload "${res.file.name}" vào ${res.file.path}.`,
+          text: tr(
+            `Đã upload "${res.file.name}" vào ${res.file.path}.`,
+            `Uploaded "${res.file.name}" to ${res.file.path}.`,
+          ),
         });
       }
       await loadFiles(relativePath);
     } catch (err) {
       setFeedback({
         kind: 'err',
-        text: err instanceof Error ? err.message : 'Upload thất bại.',
+        text: err instanceof Error ? err.message : tr('Upload thất bại.', 'Upload failed.'),
       });
     }
   };
@@ -120,7 +126,7 @@ export function VmFilesPane({ vm, onVmUpdated }: VmFilesPaneProps) {
     } catch (err) {
       setFeedback({
         kind: 'err',
-        text: err instanceof Error ? err.message : 'Không thể cài APK.',
+        text: err instanceof Error ? err.message : tr('Không thể cài APK.', 'Unable to install APK.'),
       });
     }
   };
@@ -135,7 +141,10 @@ export function VmFilesPane({ vm, onVmUpdated }: VmFilesPaneProps) {
     } catch (err) {
       setFeedback({
         kind: 'err',
-        text: err instanceof Error ? err.message : 'Không thể cập nhật tùy chọn.',
+        text:
+          err instanceof Error
+            ? err.message
+            : tr('Không thể cập nhật tùy chọn.', 'Unable to update setting.'),
       });
     }
   };
@@ -154,7 +163,10 @@ export function VmFilesPane({ vm, onVmUpdated }: VmFilesPaneProps) {
     } catch (err) {
       setFeedback({
         kind: 'err',
-        text: err instanceof Error ? err.message : 'Không thể tạo thư mục.',
+        text:
+          err instanceof Error
+            ? err.message
+            : tr('Không thể tạo thư mục.', 'Unable to create folder.'),
       });
     }
   };
@@ -172,7 +184,7 @@ export function VmFilesPane({ vm, onVmUpdated }: VmFilesPaneProps) {
     } catch (err) {
       setFeedback({
         kind: 'err',
-        text: err instanceof Error ? err.message : 'Không thể đổi tên.',
+        text: err instanceof Error ? err.message : tr('Không thể đổi tên.', 'Unable to rename.'),
       });
     }
   };
@@ -187,7 +199,7 @@ export function VmFilesPane({ vm, onVmUpdated }: VmFilesPaneProps) {
     } catch (err) {
       setFeedback({
         kind: 'err',
-        text: err instanceof Error ? err.message : 'Không thể xóa tệp.',
+        text: err instanceof Error ? err.message : tr('Không thể xóa tệp.', 'Unable to delete file.'),
       });
     }
   };
@@ -198,7 +210,7 @@ export function VmFilesPane({ vm, onVmUpdated }: VmFilesPaneProps) {
         {/* Toolbar */}
         <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
           <div>
-            <nav aria-label="Đường dẫn thư mục" className="flex flex-wrap items-center gap-1.5 text-sm font-medium">
+            <nav aria-label={tr('Đường dẫn thư mục', 'Folder path')} className="flex flex-wrap items-center gap-1.5 text-sm font-medium">
               <button
                 type="button"
                 onClick={() => setRelativePath('')}
@@ -229,14 +241,14 @@ export function VmFilesPane({ vm, onVmUpdated }: VmFilesPaneProps) {
 
           <div className="flex flex-wrap items-center gap-2.5">
             <select
-              aria-label="Sắp xếp tệp"
+              aria-label={tr('Sắp xếp tệp', 'Sort files')}
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as 'name' | 'size' | 'date')}
               className="rounded-full border border-black/[0.1] bg-[#FAFAFB] px-3 py-2 text-xs font-medium text-[#111827] dark:border-white/10 dark:bg-white/[0.05] dark:text-white"
             >
-              <option value="name">Sắp xếp: Tên</option>
-              <option value="size">Sắp xếp: Dung lượng</option>
-              <option value="date">Sắp xếp: Ngày sửa</option>
+              <option value="name">{tr('Sắp xếp: Tên', 'Sort: Name')}</option>
+              <option value="size">{tr('Sắp xếp: Dung lượng', 'Sort: Size')}</option>
+              <option value="date">{tr('Sắp xếp: Ngày sửa', 'Sort: Modified')}</option>
             </select>
             <button
               type="button"
@@ -244,7 +256,7 @@ export function VmFilesPane({ vm, onVmUpdated }: VmFilesPaneProps) {
               className="inline-flex items-center gap-1.5 rounded-full bg-[#F3F4F6] px-4 py-2 text-xs font-medium text-[#111827] hover:bg-[#E5E7EB] dark:bg-white/10 dark:text-white dark:hover:bg-white/15"
             >
               <FolderPlus className="h-3.5 w-3.5" />
-              <span>Thư mục mới</span>
+              <span>{tr('Thư mục mới', 'New folder')}</span>
             </button>
             <input
               ref={fileInputRef}
@@ -271,7 +283,12 @@ export function VmFilesPane({ vm, onVmUpdated }: VmFilesPaneProps) {
             onChange={handleToggleAutoInstall}
             className="h-3.5 w-3.5 accent-[#0A66FF]"
           />
-          <span>Tự động kiểm tra và cài đặt khi upload tệp .apk</span>
+          <span>
+            {tr(
+              'Tự động kiểm tra và cài đặt khi upload tệp .apk',
+              'Automatically verify and install uploaded .apk files',
+            )}
+          </span>
         </label>
 
         {feedback && (
@@ -293,21 +310,21 @@ export function VmFilesPane({ vm, onVmUpdated }: VmFilesPaneProps) {
               type="text"
               value={newFolderName}
               onChange={(e) => setNewFolderName(e.target.value)}
-              placeholder="Tên thư mục mới"
-              className="rounded-xl border border-black/[0.12] px-3 py-2 text-sm"
+              placeholder={tr('Tên thư mục mới', 'New folder name')}
+              className="rounded-xl border border-black/[0.12] px-3 py-2 text-sm dark:border-white/10 dark:bg-white/[0.04] dark:text-white"
             />
             <button
               type="submit"
-              className="rounded-full bg-[#111827] px-4 py-2 text-xs font-medium text-white"
+              className="rounded-full bg-[#111827] px-4 py-2 text-xs font-medium text-white dark:bg-[#0A66FF]"
             >
-              Tạo
+              {tr('Tạo', 'Create')}
             </button>
             <button
               type="button"
               onClick={() => setShowNewFolder(false)}
               className="text-xs text-[#6B7280]"
             >
-              Hủy
+              {tr('Hủy', 'Cancel')}
             </button>
           </form>
         )}
@@ -318,20 +335,20 @@ export function VmFilesPane({ vm, onVmUpdated }: VmFilesPaneProps) {
               type="text"
               value={renaming.name}
               onChange={(e) => setRenaming({ ...renaming, name: e.target.value })}
-              className="rounded-xl border border-black/[0.12] px-3 py-2 text-sm"
+              className="rounded-xl border border-black/[0.12] px-3 py-2 text-sm dark:border-white/10 dark:bg-white/[0.04] dark:text-white"
             />
             <button
               type="submit"
-              className="rounded-full bg-[#111827] px-4 py-2 text-xs font-medium text-white"
+              className="rounded-full bg-[#111827] px-4 py-2 text-xs font-medium text-white dark:bg-[#0A66FF]"
             >
-              Lưu tên mới
+              {tr('Lưu tên mới', 'Save name')}
             </button>
             <button
               type="button"
               onClick={() => setRenaming(null)}
               className="text-xs text-[#6B7280]"
             >
-              Hủy
+              {tr('Hủy', 'Cancel')}
             </button>
           </form>
         )}
@@ -340,25 +357,28 @@ export function VmFilesPane({ vm, onVmUpdated }: VmFilesPaneProps) {
         <div className="mt-6 overflow-x-auto">
           <table className="w-full min-w-[560px] text-left text-sm">
             <thead>
-              <tr className="border-b border-black/[0.06] text-xs font-medium text-[#6B7280]">
-                <th className="py-2.5 pr-4">Tên</th>
-                <th className="py-2.5 pr-4">Loại</th>
-                <th className="py-2.5 pr-4 text-right">Dung lượng</th>
-                <th className="py-2.5 text-right">Thao tác</th>
+              <tr className="border-b border-black/[0.06] text-xs font-medium text-[#6B7280] dark:border-white/10">
+                <th className="py-2.5 pr-4">{tr('Tên', 'Name')}</th>
+                <th className="py-2.5 pr-4">{tr('Loại', 'Type')}</th>
+                <th className="py-2.5 pr-4 text-right">{tr('Dung lượng', 'Size')}</th>
+                <th className="py-2.5 text-right">{tr('Thao tác', 'Actions')}</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-black/[0.04]">
+            <tbody className="divide-y divide-black/[0.04] dark:divide-white/[0.06]">
               {loading && (
                 <tr>
                   <td colSpan={4} className="py-8 text-center text-sm text-[#6B7280]">
-                    Đang tải danh sách tệp...
+                    {tr('Đang tải danh sách tệp...', 'Loading files...')}
                   </td>
                 </tr>
               )}
               {!loading && sortedEntries.length === 0 && (
                 <tr>
                   <td colSpan={4} className="py-10 text-center text-sm text-[#6B7280]">
-                    Thư mục trống. Tải tệp hoặc APK lên để bắt đầu.
+                    {tr(
+                      'Thư mục trống. Tải tệp hoặc APK lên để bắt đầu.',
+                      'This folder is empty. Upload a file or APK to get started.',
+                    )}
                   </td>
                 </tr>
               )}
@@ -392,8 +412,8 @@ export function VmFilesPane({ vm, onVmUpdated }: VmFilesPaneProps) {
                         : entry.kind === 'exe'
                           ? 'EXE (Windows)'
                           : entry.isDirectory
-                            ? 'Thư mục'
-                            : entry.extension.replace('.', '') || 'Tệp'}
+                            ? tr('Thư mục', 'Folder')
+                            : entry.extension.replace('.', '') || tr('Tệp', 'File')}
                     </td>
                     <td className="py-3 pr-4 text-right font-mono text-xs tabular-nums text-[#4B5563] dark:text-slate-300">
                       {entry.isDirectory ? '—' : formatBytes(entry.sizeBytes)}
@@ -407,13 +427,13 @@ export function VmFilesPane({ vm, onVmUpdated }: VmFilesPaneProps) {
                             className="inline-flex items-center gap-1 rounded-full bg-[#EFF6FF] px-3 py-1 text-xs font-medium text-[#0A66FF] hover:bg-[#DBEAFE]"
                           >
                             <PackageCheck className="h-3.5 w-3.5" />
-                            <span>Cài đặt</span>
+                            <span>{tr('Cài đặt', 'Install')}</span>
                           </button>
                         )}
                         {!entry.isDirectory && (
                           <a
                             href={`/api/vms/${vm.id}/files/download?path=${encodeURIComponent(entry.path)}`}
-                            aria-label={`Tải về ${entry.name}`}
+                            aria-label={tr(`Tải về ${entry.name}`, `Download ${entry.name}`)}
                             className="rounded-full p-1.5 text-[#4B5563] hover:bg-[#F3F4F6] hover:text-[#111827]"
                           >
                             <Download className="h-4 w-4" />
@@ -421,7 +441,7 @@ export function VmFilesPane({ vm, onVmUpdated }: VmFilesPaneProps) {
                         )}
                         <button
                           type="button"
-                          aria-label={`Đổi tên ${entry.name}`}
+                          aria-label={tr(`Đổi tên ${entry.name}`, `Rename ${entry.name}`)}
                           onClick={() => setRenaming({ path: entry.path, name: entry.name })}
                           className="rounded-full p-1.5 text-[#4B5563] hover:bg-[#F3F4F6] hover:text-[#111827]"
                         >
@@ -429,7 +449,7 @@ export function VmFilesPane({ vm, onVmUpdated }: VmFilesPaneProps) {
                         </button>
                         <button
                           type="button"
-                          aria-label={`Xóa ${entry.name}`}
+                          aria-label={tr(`Xóa ${entry.name}`, `Delete ${entry.name}`)}
                           onClick={() => handleDelete(entry)}
                           className="rounded-full p-1.5 text-[#6B7280] hover:bg-[#FEE2E2] hover:text-[#B91C1C]"
                         >
@@ -448,7 +468,7 @@ export function VmFilesPane({ vm, onVmUpdated }: VmFilesPaneProps) {
       {apkJobs.length > 0 && (
         <div className="moon-card rounded-[24px] p-6">
           <h3 className="font-display text-base font-semibold text-[#111827] dark:text-white">
-            Lịch sử kiểm tra &amp; cài đặt APK
+            {tr('Lịch sử kiểm tra & cài đặt APK', 'APK verification & install history')}
           </h3>
           <div className="mt-4 divide-y divide-black/[0.05] dark:divide-white/[0.08]">
             {apkJobs.map((job) => (
@@ -467,12 +487,12 @@ export function VmFilesPane({ vm, onVmUpdated }: VmFilesPaneProps) {
                   }`}
                 >
                   {job.status === 'rejected'
-                    ? 'Từ chối'
+                    ? tr('Từ chối', 'Rejected')
                     : job.status === 'installed'
-                      ? 'Đã cài đặt'
+                      ? tr('Đã cài đặt', 'Installed')
                       : job.status === 'queued'
-                        ? 'Đang chờ ADB'
-                        : 'Đã lưu & xác thực'}
+                        ? tr('Đang chờ ADB', 'Waiting for ADB')
+                        : tr('Đã lưu & xác thực', 'Saved & verified')}
                 </span>
               </div>
             ))}

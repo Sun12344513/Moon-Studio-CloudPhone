@@ -22,6 +22,7 @@ import type {
   ThemePreference,
 } from '../shared/types';
 import { apiRequest } from '../lib/api';
+import { useLanguage } from '../lib/i18n';
 import { applyThemePreference, saveLanguagePreference } from '../lib/preferences';
 
 type SettingsTab = 'general' | 'permissions' | 'devices' | 'security' | 'privacy' | 'about';
@@ -55,11 +56,12 @@ export function SettingsView({
   onOpenDocs,
   onOpenTerms,
 }: SettingsViewProps) {
+  const { lang: globalLang, isEn, setLang: setGlobalLang, tr } = useLanguage();
   const [tab, setTab] = useState<SettingsTab>('general');
   const [feedback, setFeedback] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
   // General preferences
-  const [language, setLanguage] = useState<AppLanguage>(user.preferences?.language || 'vi');
+  const [language, setLanguage] = useState<AppLanguage>(user.preferences?.language || globalLang);
   const [theme, setTheme] = useState<ThemePreference>(user.preferences?.theme || 'system');
   const [timezone, setTimezone] = useState(
     user.preferences?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Ho_Chi_Minh',
@@ -70,6 +72,11 @@ export function SettingsView({
   const [localKeyboardGlobal, setLocalKeyboardGlobal] = useState(
     Boolean(user.preferences?.localKeyboardGlobal),
   );
+
+  // Keep local picker aligned if user toggled VI/EN from the header button
+  useEffect(() => {
+    setLanguage(globalLang);
+  }, [globalLang]);
 
   // Profile / Security
   const [displayName, setDisplayName] = useState(user.displayName);
@@ -92,12 +99,12 @@ export function SettingsView({
   const [webPushConfigured, setWebPushConfigured] = useState(false);
 
   const tabs: { id: SettingsTab; label: string }[] = [
-    { id: 'general', label: 'General' },
-    { id: 'permissions', label: 'Permissions' },
-    { id: 'devices', label: 'Devices' },
-    { id: 'security', label: 'Security' },
-    { id: 'privacy', label: 'Privacy' },
-    { id: 'about', label: 'About' },
+    { id: 'general', label: tr('Cài đặt chung', 'General') },
+    { id: 'permissions', label: tr('Quyền truy cập', 'Permissions') },
+    { id: 'devices', label: tr('Thiết bị', 'Devices') },
+    { id: 'security', label: tr('Bảo mật', 'Security') },
+    { id: 'privacy', label: tr('Riêng tư', 'Privacy') },
+    { id: 'about', label: tr('Giới thiệu', 'About') },
   ];
 
   const refreshBrowserPermissions = useCallback(async () => {
@@ -157,6 +164,7 @@ export function SettingsView({
     const chosenLang = nextLang ?? language;
     applyThemePreference(chosenTheme);
     saveLanguagePreference(chosenLang);
+    setGlobalLang(chosenLang);
     try {
       const res = await apiRequest<{ user: PublicUser }>('/api/account/preferences', {
         method: 'PATCH',
@@ -169,9 +177,23 @@ export function SettingsView({
         }),
       });
       onUserUpdated(res.user);
-      setFeedback({ kind: 'ok', text: 'Đã lưu cài đặt giao diện và ngôn ngữ.' });
+      setFeedback({
+        kind: 'ok',
+        text:
+          chosenLang === 'en'
+            ? 'Appearance and language preferences saved.'
+            : 'Đã lưu cài đặt giao diện và ngôn ngữ.',
+      });
     } catch (err) {
-      setFeedback({ kind: 'err', text: err instanceof Error ? err.message : 'Không thể lưu.' });
+      setFeedback({
+        kind: 'err',
+        text:
+          err instanceof Error
+            ? err.message
+            : chosenLang === 'en'
+              ? 'Unable to save preferences.'
+              : 'Không thể lưu.',
+      });
     }
   };
 
@@ -179,7 +201,13 @@ export function SettingsView({
     setFeedback(null);
     if (typeof window === 'undefined' || !('Notification' in window)) {
       setPushPerm('unsupported');
-      setFeedback({ kind: 'err', text: 'Trình duyệt này không hỗ trợ Web Push Notification.' });
+      setFeedback({
+        kind: 'err',
+        text: tr(
+          'Trình duyệt này không hỗ trợ Web Push Notification.',
+          'This browser does not support Web Push Notifications.',
+        ),
+      });
       return;
     }
     const result = await Notification.requestPermission();
@@ -188,7 +216,7 @@ export function SettingsView({
     await apiRequest('/api/push/devices', {
       method: 'POST',
       body: JSON.stringify({
-        deviceLabel: `${navigator.platform || 'Web'} · ${new Date().toLocaleDateString('vi-VN')}`,
+        deviceLabel: `${navigator.platform || 'Web'} · ${new Date().toLocaleDateString(isEn ? 'en-US' : 'vi-VN')}`,
         platform: navigator.platform || 'Web',
         endpoint: null,
         pushPermission: result,
@@ -200,17 +228,30 @@ export function SettingsView({
       kind: result === 'granted' ? 'ok' : 'err',
       text:
         result === 'granted'
-          ? 'Đã cấp quyền thông báo và đăng ký thiết bị này.'
-          : 'Trình duyệt chưa cấp quyền thông báo (Push).',
+          ? tr(
+              'Đã cấp quyền thông báo và đăng ký thiết bị này.',
+              'Notification permission granted and this device is registered.',
+            )
+          : tr(
+              'Trình duyệt chưa cấp quyền thông báo (Push).',
+              'Push notification permission was not granted by the browser.',
+            ),
     });
   };
 
   const handleRequestMedia = async (kind: 'camera' | 'mic') => {
     setFeedback(null);
     if (!navigator.mediaDevices?.getUserMedia) {
-      setFeedback({ kind: 'err', text: 'Trình duyệt không hỗ trợ getUserMedia.' });
+      setFeedback({
+        kind: 'err',
+        text: tr(
+          'Trình duyệt không hỗ trợ getUserMedia.',
+          'This browser does not support getUserMedia.',
+        ),
+      });
       return;
     }
+    const label = kind === 'camera' ? 'Camera' : 'Microphone';
     try {
       const stream = await navigator.mediaDevices.getUserMedia(
         kind === 'camera' ? { video: true } : { audio: true },
@@ -220,13 +261,19 @@ export function SettingsView({
       await refreshBrowserPermissions();
       setFeedback({
         kind: 'ok',
-        text: `Đã xác nhận quyền ${kind === 'camera' ? 'Camera' : 'Microphone'} thành công.`,
+        text: tr(
+          `Đã xác nhận quyền ${label} thành công.`,
+          `${label} permission confirmed successfully.`,
+        ),
       });
     } catch {
       await refreshBrowserPermissions();
       setFeedback({
         kind: 'err',
-        text: `Quyền ${kind === 'camera' ? 'Camera' : 'Microphone'} bị từ chối hoặc thiết bị không khả dụng.`,
+        text: tr(
+          `Quyền ${label} bị từ chối hoặc thiết bị không khả dụng.`,
+          `${label} permission was denied or no device is available.`,
+        ),
       });
     }
   };
@@ -234,7 +281,10 @@ export function SettingsView({
   const handleRemoveDevice = async (id: string) => {
     await apiRequest(`/api/push/devices/${id}`, { method: 'DELETE' });
     await loadDevices();
-    setFeedback({ kind: 'ok', text: 'Đã hủy đăng ký thiết bị thông báo.' });
+    setFeedback({
+      kind: 'ok',
+      text: tr('Đã hủy đăng ký thiết bị thông báo.', 'Notification device unregistered.'),
+    });
   };
 
   const handleSaveProfile = async (e: React.FormEvent) => {
@@ -250,9 +300,15 @@ export function SettingsView({
         }),
       });
       onUserUpdated(res.user);
-      setFeedback({ kind: 'ok', text: 'Đã cập nhật hồ sơ thành công.' });
+      setFeedback({
+        kind: 'ok',
+        text: tr('Đã cập nhật hồ sơ thành công.', 'Profile updated successfully.'),
+      });
     } catch (err) {
-      setFeedback({ kind: 'err', text: err instanceof Error ? err.message : 'Cập nhật thất bại.' });
+      setFeedback({
+        kind: 'err',
+        text: err instanceof Error ? err.message : tr('Cập nhật thất bại.', 'Update failed.'),
+      });
     }
   };
 
@@ -269,7 +325,13 @@ export function SettingsView({
       setConfirmPassword('');
       setFeedback({ kind: 'ok', text: res.message });
     } catch (err) {
-      setFeedback({ kind: 'err', text: err instanceof Error ? err.message : 'Đổi mật khẩu thất bại.' });
+      setFeedback({
+        kind: 'err',
+        text:
+          err instanceof Error
+            ? err.message
+            : tr('Đổi mật khẩu thất bại.', 'Password change failed.'),
+      });
     }
   };
 
@@ -285,10 +347,16 @@ export function SettingsView({
       setLinkEmail('');
       setFeedback({
         kind: 'ok',
-        text: 'Đã liên kết Gmail thành công. Tài khoản không còn thuộc diện tự động xóa sau 30 ngày.',
+        text: tr(
+          'Đã liên kết Gmail thành công. Tài khoản không còn thuộc diện tự động xóa sau 30 ngày.',
+          'Gmail linked successfully. This account is no longer subject to 30-day guest expiry.',
+        ),
       });
     } catch (err) {
-      setFeedback({ kind: 'err', text: err instanceof Error ? err.message : 'Liên kết thất bại.' });
+      setFeedback({
+        kind: 'err',
+        text: err instanceof Error ? err.message : tr('Liên kết thất bại.', 'Linking failed.'),
+      });
     }
   };
 
@@ -299,9 +367,18 @@ export function SettingsView({
         method: 'POST',
       });
       await loadDevices();
-      setFeedback({ kind: 'ok', text: `Đã đăng xuất khỏi ${res.revokedCount} phiên khác.` });
+      setFeedback({
+        kind: 'ok',
+        text: tr(
+          `Đã đăng xuất khỏi ${res.revokedCount} phiên khác.`,
+          `Signed out of ${res.revokedCount} other session(s).`,
+        ),
+      });
     } catch (err) {
-      setFeedback({ kind: 'err', text: err instanceof Error ? err.message : 'Không thể thực hiện.' });
+      setFeedback({
+        kind: 'err',
+        text: err instanceof Error ? err.message : tr('Không thể thực hiện.', 'Action failed.'),
+      });
     }
   };
 
@@ -323,31 +400,40 @@ export function SettingsView({
       });
       onDeleted();
     } catch (err) {
-      setFeedback({ kind: 'err', text: err instanceof Error ? err.message : 'Không thể xóa tài khoản.' });
+      setFeedback({
+        kind: 'err',
+        text:
+          err instanceof Error
+            ? err.message
+            : tr('Không thể xóa tài khoản.', 'Unable to delete account.'),
+      });
     }
   };
 
   const permLabel = (p: BrowserPermStatus) => {
-    if (p === 'granted') return 'Đã cấp quyền';
-    if (p === 'denied') return 'Đã từ chối';
-    if (p === 'unsupported') return 'Không hỗ trợ';
-    return 'Chưa hỏi quyền';
+    if (p === 'granted') return tr('Đã cấp quyền', 'Granted');
+    if (p === 'denied') return tr('Đã từ chối', 'Denied');
+    if (p === 'unsupported') return tr('Không hỗ trợ', 'Unsupported');
+    return tr('Chưa hỏi quyền', 'Not requested yet');
   };
 
   return (
     <div className="space-y-6 animate-moon-fade">
       <div>
         <h1 className="font-display text-3xl font-semibold tracking-tight text-[#111827] dark:text-white">
-          Cài đặt
+          {tr('Cài đặt', 'Settings')}
         </h1>
         <p className="mt-1 text-sm text-[#6B7280] dark:text-slate-400">
-          Quản lý ngôn ngữ, giao diện, quyền trình duyệt, thiết bị, bảo mật và quyền riêng tư.
+          {tr(
+            'Quản lý ngôn ngữ, giao diện, quyền trình duyệt, thiết bị, bảo mật và quyền riêng tư.',
+            'Manage language, appearance, browser permissions, devices, security, and privacy.',
+          )}
         </p>
       </div>
 
       <div
         role="tablist"
-        aria-label="Mục cài đặt"
+        aria-label={tr('Mục cài đặt', 'Settings sections')}
         className="inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-2xl bg-black/[0.05] p-1 dark:bg-white/[0.06]"
       >
         {tabs.map((t) => (
@@ -390,15 +476,20 @@ export function SettingsView({
           <div>
             <h2 className="flex items-center gap-2 font-display text-lg font-semibold text-[#111827] dark:text-white">
               <Globe className="h-4 w-4 text-[#0A66FF]" />
-              <span>Ngôn ngữ &amp; Giao diện</span>
+              <span>{tr('Ngôn ngữ & Giao diện', 'Language & Appearance')}</span>
             </h2>
             <p className="mt-1 text-xs text-[#6B7280] dark:text-slate-400">
-              Lưu cục bộ (localStorage) và đồng bộ về tài khoản Moon Studio. Không lưu dữ liệu xác thực nhạy cảm tại localStorage.
+              {tr(
+                'Lưu cục bộ (localStorage) và đồng bộ về tài khoản Moon Studio. Không lưu dữ liệu xác thực nhạy cảm tại localStorage.',
+                'Saved locally (localStorage) and synced to your Moon Studio account. No sensitive auth credentials are stored in localStorage.',
+              )}
             </p>
           </div>
 
           <div>
-            <p className="text-xs font-medium text-[#374151] dark:text-slate-300">Ngôn ngữ</p>
+            <p className="text-xs font-medium text-[#374151] dark:text-slate-300">
+              {tr('Ngôn ngữ', 'Language')}
+            </p>
             <div className="mt-2 grid grid-cols-2 gap-3">
               {(
                 [
@@ -426,13 +517,15 @@ export function SettingsView({
           </div>
 
           <div>
-            <p className="text-xs font-medium text-[#374151] dark:text-slate-300">Giao diện (Theme)</p>
+            <p className="text-xs font-medium text-[#374151] dark:text-slate-300">
+              {tr('Giao diện (Theme)', 'Appearance (Theme)')}
+            </p>
             <div className="mt-2 grid grid-cols-3 gap-3">
               {(
                 [
-                  ['light', 'Sáng (Light)', Sun],
-                  ['dark', 'Tối (Dark)', Moon],
-                  ['system', 'Hệ thống', Monitor],
+                  ['light', tr('Sáng (Light)', 'Light'), Sun],
+                  ['dark', tr('Tối (Dark)', 'Dark'), Moon],
+                  ['system', tr('Hệ thống', 'System'), Monitor],
                 ] as const
               ).map(([mode, label, Icon]) => (
                 <button
@@ -457,7 +550,7 @@ export function SettingsView({
 
           <div>
             <label htmlFor="pref-tz" className="block text-xs font-medium text-[#374151] dark:text-slate-300">
-              Múi giờ
+              {tr('Múi giờ', 'Time zone')}
             </label>
             <input
               id="pref-tz"
@@ -472,7 +565,12 @@ export function SettingsView({
             <label className="flex cursor-pointer items-center justify-between text-sm text-[#111827] dark:text-slate-200">
               <span className="flex items-center gap-2">
                 <Keyboard className="h-4 w-4 text-[#0A66FF]" />
-                <span>Mặc định bật Local Keyboard khi mở CloudPhone</span>
+                <span>
+                  {tr(
+                    'Mặc định bật Local Keyboard khi mở CloudPhone',
+                    'Enable Local Keyboard by default when opening CloudPhone',
+                  )}
+                </span>
               </span>
               <input
                 type="checkbox"
@@ -482,7 +580,12 @@ export function SettingsView({
               />
             </label>
             <label className="flex cursor-pointer items-center justify-between text-sm text-[#111827] dark:text-slate-200">
-              <span>Mặc định chế độ bàn phím toàn cục (bỏ qua ô input web)</span>
+              <span>
+                {tr(
+                  'Mặc định chế độ bàn phím toàn cục (bỏ qua ô input web)',
+                  'Default to global keyboard capture (skip web inputs)',
+                )}
+              </span>
               <input
                 type="checkbox"
                 checked={localKeyboardGlobal}
@@ -497,7 +600,7 @@ export function SettingsView({
             onClick={() => void handleSavePreferences()}
             className="rounded-full bg-[#0A66FF] px-6 py-2.5 text-sm font-medium text-white hover:bg-[#0052D6]"
           >
-            Lưu tùy chọn chung
+            {tr('Lưu tùy chọn chung', 'Save general preferences')}
           </button>
         </div>
       )}
@@ -508,17 +611,20 @@ export function SettingsView({
           <div className="flex items-center justify-between">
             <div>
               <h2 className="font-display text-lg font-semibold text-[#111827] dark:text-white">
-                Quyền trình duyệt (Trạng thái thực tế)
+                {tr('Quyền trình duyệt (Trạng thái thực tế)', 'Browser Permissions (Live status)')}
               </h2>
               <p className="mt-1 text-xs text-[#6B7280] dark:text-slate-400">
-                Moon Studio không giả lập quyền. Toàn bộ trạng thái đọc trực tiếp từ trình duyệt.
+                {tr(
+                  'Moon Studio không giả lập quyền. Toàn bộ trạng thái đọc trực tiếp từ trình duyệt.',
+                  'Moon Studio never simulates permissions. All states are read directly from your browser.',
+                )}
               </p>
             </div>
             <button
               type="button"
               onClick={() => void refreshBrowserPermissions()}
               className="rounded-full bg-[#F3F4F6] p-2 text-[#111827] dark:bg-white/10 dark:text-white"
-              aria-label="Làm mới trạng thái quyền"
+              aria-label={tr('Làm mới trạng thái quyền', 'Refresh permission states')}
             >
               <RefreshCw className="h-4 w-4" />
             </button>
@@ -529,7 +635,9 @@ export function SettingsView({
               <div className="flex items-center gap-3">
                 <Bell className="h-5 w-5 text-[#0A66FF]" />
                 <div>
-                  <p className="text-sm font-medium text-[#111827] dark:text-white">Thông báo đẩy (PWA Push)</p>
+                  <p className="text-sm font-medium text-[#111827] dark:text-white">
+                    {tr('Thông báo đẩy (PWA Push)', 'Push Notifications (PWA Push)')}
+                  </p>
                   <p className="text-xs text-[#6B7280] dark:text-slate-400">{permLabel(pushPerm)}</p>
                 </div>
               </div>
@@ -538,7 +646,7 @@ export function SettingsView({
                 onClick={() => void handleRequestPush()}
                 className="rounded-full bg-[#111827] px-4 py-1.5 text-xs font-medium text-white dark:bg-[#0A66FF]"
               >
-                {pushPerm === 'granted' ? 'Đăng ký lại' : 'Yêu cầu quyền'}
+                {pushPerm === 'granted' ? tr('Đăng ký lại', 'Re-register') : tr('Yêu cầu quyền', 'Request permission')}
               </button>
             </div>
 
@@ -555,7 +663,7 @@ export function SettingsView({
                 onClick={() => void handleRequestMedia('camera')}
                 className="rounded-full bg-[#F3F4F6] px-4 py-1.5 text-xs font-medium text-[#111827] dark:bg-white/10 dark:text-white"
               >
-                Kiểm tra quyền
+                {tr('Kiểm tra quyền', 'Test permission')}
               </button>
             </div>
 
@@ -572,7 +680,7 @@ export function SettingsView({
                 onClick={() => void handleRequestMedia('mic')}
                 className="rounded-full bg-[#F3F4F6] px-4 py-1.5 text-xs font-medium text-[#111827] dark:bg-white/10 dark:text-white"
               >
-                Kiểm tra quyền
+                {tr('Kiểm tra quyền', 'Test permission')}
               </button>
             </div>
 
@@ -582,7 +690,10 @@ export function SettingsView({
                 <div>
                   <p className="text-sm font-medium text-[#111827] dark:text-white">Local Keyboard</p>
                   <p className="text-xs text-[#6B7280] dark:text-slate-400">
-                    Bật/tắt trực tiếp bên trong từng màn hình CloudPhone (không chặn ô nhập liệu web)
+                    {tr(
+                      'Bật/tắt trực tiếp bên trong từng màn hình CloudPhone (không chặn ô nhập liệu web)',
+                      'Toggle directly inside each CloudPhone workspace (never blocks web inputs)',
+                    )}
                   </p>
                 </div>
               </div>
@@ -597,36 +708,44 @@ export function SettingsView({
           <div className="moon-card space-y-4 rounded-[24px] p-6">
             <div className="flex items-center justify-between">
               <h2 className="font-display text-lg font-semibold text-[#111827] dark:text-white">
-                Thiết bị PWA Web Push
+                {tr('Thiết bị PWA Web Push', 'PWA Web Push Devices')}
               </h2>
               <button
                 type="button"
                 onClick={() => void handleRequestPush()}
                 className="rounded-full bg-[#0A66FF] px-3.5 py-1.5 text-xs font-medium text-white"
               >
-                Đăng ký máy này
+                {tr('Đăng ký máy này', 'Register device')}
               </button>
             </div>
             <p className="text-xs text-[#6B7280] dark:text-slate-400">
               {webPushConfigured
-                ? 'VAPID Web Push đã được cấu hình trên máy chủ.'
-                : 'Máy chủ chưa đặt biến VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY nên thông báo nền từ server sẽ chờ cấu hình VAPID. Thông báo In-App và WebSocket vẫn hoạt động trực tiếp.'}
+                ? tr(
+                    'VAPID Web Push đã được cấu hình trên máy chủ.',
+                    'VAPID Web Push is configured on this server.',
+                  )
+                : tr(
+                    'Máy chủ chưa đặt biến VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY nên thông báo nền từ server sẽ chờ cấu hình VAPID. Thông báo In-App và WebSocket vẫn hoạt động trực tiếp.',
+                    'VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY are not configured on this server yet. In-app and WebSocket notifications remain live.',
+                  )}
             </p>
             <div className="divide-y divide-black/[0.05] dark:divide-white/[0.08]">
               {devices.length === 0 ? (
-                <p className="py-4 text-xs text-[#6B7280] dark:text-slate-400">Chưa có thiết bị nào đăng ký Push.</p>
+                <p className="py-4 text-xs text-[#6B7280] dark:text-slate-400">
+                  {tr('Chưa có thiết bị nào đăng ký Push.', 'No devices registered for Push yet.')}
+                </p>
               ) : (
                 devices.map((d) => (
                   <div key={d.id} className="flex items-center justify-between gap-2 py-3 text-xs">
                     <div className="min-w-0">
                       <p className="truncate font-medium text-[#111827] dark:text-white">{d.deviceLabel}</p>
                       <p className="text-[#6B7280] dark:text-slate-400">
-                        {d.platform} · Quyền: {d.pushPermission}
+                        {d.platform} · {tr('Quyền:', 'Permission:')} {d.pushPermission}
                       </p>
                     </div>
                     <button
                       type="button"
-                      aria-label={`Hủy đăng ký ${d.deviceLabel}`}
+                      aria-label={tr(`Hủy đăng ký ${d.deviceLabel}`, `Remove ${d.deviceLabel}`)}
                       onClick={() => void handleRemoveDevice(d.id)}
                       className="rounded-full p-1.5 text-[#6B7280] hover:bg-[#FEE2E2] hover:text-[#B91C1C]"
                     >
@@ -641,14 +760,14 @@ export function SettingsView({
           <div className="moon-card space-y-4 rounded-[24px] p-6">
             <div className="flex items-center justify-between">
               <h2 className="font-display text-lg font-semibold text-[#111827] dark:text-white">
-                Phiên đăng nhập
+                {tr('Phiên đăng nhập', 'Active Sessions')}
               </h2>
               <button
                 type="button"
                 onClick={() => void handleRevokeSessions()}
                 className="text-xs font-medium text-[#B91C1C] hover:underline dark:text-red-400"
               >
-                Đăng xuất phiên khác
+                {tr('Đăng xuất phiên khác', 'Sign out other sessions')}
               </button>
             </div>
             <div className="divide-y divide-black/[0.05] dark:divide-white/[0.08]">
@@ -657,11 +776,14 @@ export function SettingsView({
                   <Laptop className="mt-0.5 h-4 w-4 shrink-0 text-[#0A66FF]" />
                   <div className="min-w-0">
                     <p className="truncate font-medium text-[#111827] dark:text-white">
-                      {s.current ? 'Thiết bị hiện tại' : 'Phiên khác'}
+                      {s.current ? tr('Thiết bị hiện tại', 'Current device') : tr('Phiên khác', 'Other session')}
                     </p>
-                    <p className="truncate text-[#6B7280] dark:text-slate-400">{s.userAgent || 'Trình duyệt Web'}</p>
+                    <p className="truncate text-[#6B7280] dark:text-slate-400">
+                      {s.userAgent || tr('Trình duyệt Web', 'Web browser')}
+                    </p>
                     <p className="text-[11px] text-[#6B7280] dark:text-slate-500 tabular-nums">
-                      Hoạt động: {new Date(s.lastActiveAt).toLocaleString('vi-VN')}
+                      {tr('Hoạt động:', 'Last active:')}{' '}
+                      {new Date(s.lastActiveAt).toLocaleString(isEn ? 'en-US' : 'vi-VN')}
                     </p>
                   </div>
                 </div>
@@ -676,11 +798,11 @@ export function SettingsView({
         <div className="grid max-w-5xl gap-6 lg:grid-cols-2">
           <form onSubmit={handleSaveProfile} className="moon-card space-y-4 rounded-[24px] p-6">
             <h2 className="font-display text-lg font-semibold text-[#111827] dark:text-white">
-              Hồ sơ cá nhân
+              {tr('Hồ sơ cá nhân', 'Profile')}
             </h2>
             <div>
               <label htmlFor="prof-display" className="block text-xs font-medium text-[#374151] dark:text-slate-300">
-                Tên hiển thị (3–20 ký tự)
+                {tr('Tên hiển thị (3–20 ký tự)', 'Display name (3–20 characters)')}
               </label>
               <input
                 id="prof-display"
@@ -693,7 +815,7 @@ export function SettingsView({
             </div>
             <div>
               <label htmlFor="prof-username" className="block text-xs font-medium text-[#374151] dark:text-slate-300">
-                Tên @
+                {tr('Tên @', '@handle')}
               </label>
               <input
                 id="prof-username"
@@ -706,7 +828,7 @@ export function SettingsView({
             </div>
             <div>
               <label htmlFor="prof-avatar" className="block text-xs font-medium text-[#374151] dark:text-slate-300">
-                URL ảnh đại diện (tùy chọn)
+                {tr('URL ảnh đại diện (tùy chọn)', 'Avatar URL (optional)')}
               </label>
               <input
                 id="prof-avatar"
@@ -721,7 +843,7 @@ export function SettingsView({
               type="submit"
               className="rounded-full bg-[#0A66FF] px-6 py-2.5 text-xs font-medium text-white hover:bg-[#0052D6]"
             >
-              Lưu hồ sơ
+              {tr('Lưu hồ sơ', 'Save profile')}
             </button>
           </form>
 
@@ -731,11 +853,15 @@ export function SettingsView({
                 Security → Link Gmail
               </h2>
               <p className="text-xs text-[#4B5563] dark:text-slate-300">
-                Trạng thái:{' '}
+                {tr('Trạng thái:', 'Status:')}{' '}
                 <strong className="text-[#111827] dark:text-white">
                   {user.email
-                    ? `${user.email} (${user.emailVerified ? 'Đã xác minh' : 'Chưa xác minh'})`
-                    : 'Tài khoản khách (chưa liên kết Gmail)'}
+                    ? `${user.email} (${
+                        user.emailVerified
+                          ? tr('Đã xác minh', 'Verified')
+                          : tr('Chưa xác minh', 'Not verified')
+                      })`
+                    : tr('Tài khoản khách (chưa liên kết Gmail)', 'Guest account (no Gmail linked)')}
                 </strong>
               </p>
               <form onSubmit={handleLinkGmail} className="space-y-2.5">
@@ -744,51 +870,51 @@ export function SettingsView({
                   type="email"
                   value={linkEmail}
                   onChange={(e) => setLinkEmail(e.target.value)}
-                  placeholder="ten@gmail.com"
+                  placeholder={tr('ten@gmail.com', 'name@gmail.com')}
                   className="w-full rounded-xl border border-black/[0.12] bg-[#FAFAFB] px-3.5 py-2 text-sm text-[#111827] dark:border-white/10 dark:bg-white/[0.04] dark:text-white"
                 />
                 <button
                   type="submit"
                   className="rounded-full bg-[#111827] px-5 py-2 text-xs font-medium text-white dark:bg-[#0A66FF]"
                 >
-                  Liên kết Gmail
+                  {tr('Liên kết Gmail', 'Link Gmail')}
                 </button>
               </form>
             </div>
 
             <form onSubmit={handleChangePassword} className="moon-card space-y-3 rounded-[24px] p-6">
               <h2 className="font-display text-lg font-semibold text-[#111827] dark:text-white">
-                Đổi mật khẩu
+                {tr('Đổi mật khẩu', 'Change password')}
               </h2>
               <input
                 type="password"
-                aria-label="Mật khẩu hiện tại"
+                aria-label={tr('Mật khẩu hiện tại', 'Current password')}
                 value={currentPassword}
                 onChange={(e) => setCurrentPassword(e.target.value)}
-                placeholder="Mật khẩu hiện tại"
+                placeholder={tr('Mật khẩu hiện tại', 'Current password')}
                 className="w-full rounded-xl border border-black/[0.12] bg-[#FAFAFB] px-3.5 py-2 text-sm text-[#111827] dark:border-white/10 dark:bg-white/[0.04] dark:text-white"
               />
               <input
                 type="password"
-                aria-label="Mật khẩu mới"
+                aria-label={tr('Mật khẩu mới', 'New password')}
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
-                placeholder="Mật khẩu mới (tối thiểu 8 ký tự)"
+                placeholder={tr('Mật khẩu mới (tối thiểu 8 ký tự)', 'New password (at least 8 characters)')}
                 className="w-full rounded-xl border border-black/[0.12] bg-[#FAFAFB] px-3.5 py-2 text-sm text-[#111827] dark:border-white/10 dark:bg-white/[0.04] dark:text-white"
               />
               <input
                 type="password"
-                aria-label="Nhập lại mật khẩu mới"
+                aria-label={tr('Nhập lại mật khẩu mới', 'Confirm new password')}
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
-                placeholder="Nhập lại mật khẩu mới"
+                placeholder={tr('Nhập lại mật khẩu mới', 'Confirm new password')}
                 className="w-full rounded-xl border border-black/[0.12] bg-[#FAFAFB] px-3.5 py-2 text-sm text-[#111827] dark:border-white/10 dark:bg-white/[0.04] dark:text-white"
               />
               <button
                 type="submit"
                 className="rounded-full bg-[#0A66FF] px-5 py-2 text-xs font-medium text-white"
               >
-                Cập nhật mật khẩu
+                {tr('Cập nhật mật khẩu', 'Update password')}
               </button>
             </form>
           </div>
@@ -800,23 +926,24 @@ export function SettingsView({
         <div className="moon-card max-w-2xl space-y-5 rounded-[24px] p-6">
           <div>
             <h2 className="font-display text-lg font-semibold text-[#111827] dark:text-white">
-              Quyền riêng tư &amp; Dữ liệu
+              {tr('Quyền riêng tư & Dữ liệu', 'Privacy & Data')}
             </h2>
             <p className="mt-1.5 text-sm leading-relaxed text-[#4B5563] dark:text-slate-300">
-              Dữ liệu máy ảo của mỗi tài khoản được cô lập tuyệt đối ở backend. Camera và
-              Microphone chỉ xin quyền trực tiếp khi bạn bấm bật, không ghi âm, không ghi hình và
-              không lưu trên máy chủ.
+              {tr(
+                'Dữ liệu máy ảo của mỗi tài khoản được cô lập tuyệt đối ở backend. Camera và Microphone chỉ xin quyền trực tiếp khi bạn bấm bật, không ghi âm, không ghi hình và không lưu trên máy chủ.',
+                'Each account’s CloudPhone data is strictly isolated on the backend. Camera and microphone permissions are requested only when you enable them; nothing is recorded or stored on the server.',
+              )}
             </p>
           </div>
 
           <div className="divide-y divide-black/[0.05] border-y border-black/[0.06] dark:divide-white/[0.08] dark:border-white/[0.08]">
             {(
               [
-                ['vmLifecycle', 'Thông báo vòng đời máy ảo (khởi động, dừng, lỗi)'],
-                ['apkAndFiles', 'Thông báo upload tệp & kiểm tra APK'],
-                ['supportReplies', 'Thông báo phản hồi Support Ticket'],
-                ['systemBroadcasts', 'Thông báo từ Quản trị viên'],
-                ['guestExpiry', 'Cảnh báo thời hạn tài khoản khách (30 ngày)'],
+                ['vmLifecycle', tr('Thông báo vòng đời máy ảo (khởi động, dừng, lỗi)', 'VM lifecycle alerts (start, stop, errors)')],
+                ['apkAndFiles', tr('Thông báo upload tệp & kiểm tra APK', 'File upload & APK inspection notifications')],
+                ['supportReplies', tr('Thông báo phản hồi Support Ticket', 'Support ticket reply alerts')],
+                ['systemBroadcasts', tr('Thông báo từ Quản trị viên', 'Administrator announcements')],
+                ['guestExpiry', tr('Cảnh báo thời hạn tài khoản khách (30 ngày)', 'Guest account 30-day expiry warnings')],
               ] as const
             ).map(([key, label]) => (
               <label key={key} className="flex cursor-pointer items-center justify-between py-3 text-sm">
@@ -833,7 +960,7 @@ export function SettingsView({
 
           <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
             <span className="text-[#6B7280] dark:text-slate-400">
-              Điều khoản đã chấp nhận:{' '}
+              {tr('Điều khoản đã chấp nhận:', 'Accepted Terms version:')}{' '}
               <strong className="font-mono text-[#111827] dark:text-white">
                 {user.onboarding?.termsVersionAccepted || '—'}
               </strong>
@@ -843,29 +970,32 @@ export function SettingsView({
               onClick={onOpenTerms}
               className="font-semibold text-[#0A66FF] hover:underline"
             >
-              Xem Điều khoản Moon Studio
+              {tr('Xem Điều khoản Moon Studio', 'View Moon Studio Terms')}
             </button>
           </div>
 
           <form onSubmit={handleDeleteAccount} className="space-y-3 border-t border-black/[0.06] pt-5 dark:border-white/[0.08]">
             <h3 className="text-sm font-semibold text-[#B91C1C] dark:text-red-400">
-              Xóa tài khoản vĩnh viễn
+              {tr('Xóa tài khoản vĩnh viễn', 'Permanently delete account')}
             </h3>
             <p className="text-xs text-[#6B7280] dark:text-slate-400">
-              Hành động này sẽ xóa tài khoản, toàn bộ máy ảo, tệp lưu trữ và dữ liệu liên quan.
+              {tr(
+                'Hành động này sẽ xóa tài khoản, toàn bộ máy ảo, tệp lưu trữ và dữ liệu liên quan.',
+                'This will permanently remove your account, all CloudPhones, stored files, and related data.',
+              )}
             </p>
             <input
               type="password"
               value={deletePass}
               onChange={(e) => setDeletePass(e.target.value)}
-              placeholder="Nhập mật khẩu để xác nhận"
+              placeholder={tr('Nhập mật khẩu để xác nhận', 'Enter password to confirm')}
               className="w-full rounded-xl border border-[#FCA5A5] bg-[#FEF2F2]/40 px-3.5 py-2 text-sm text-[#111827] dark:border-red-900 dark:bg-red-950/30 dark:text-white"
             />
             <button
               type="submit"
               className="rounded-full bg-[#DC2626] px-5 py-2 text-xs font-medium text-white hover:bg-[#B91C1C]"
             >
-              Xóa tài khoản
+              {tr('Xóa tài khoản', 'Delete account')}
             </button>
           </form>
         </div>
@@ -879,33 +1009,43 @@ export function SettingsView({
               Moon Studio CloudPhone v{capabilities?.appVersion || '2.0.0'}
             </h2>
             <p className="mt-1 text-sm text-[#4B5563] dark:text-slate-300">
-              Nền tảng CloudPhone Android 15 AOSP với kiến trúc triển khai linh hoạt (không bắt buộc
-              Docker, ưu tiên QEMU TCG không cần KVM).
+              {tr(
+                'Nền tảng CloudPhone Android 15 AOSP với kiến trúc triển khai linh hoạt (không bắt buộc Docker, ưu tiên QEMU TCG không cần KVM).',
+                'Android 15 AOSP CloudPhone platform with flexible zero-config deployment (Docker optional, QEMU TCG works without KVM or root/sudo).',
+              )}
             </p>
           </div>
           <dl className="grid grid-cols-2 gap-4 border-y border-black/[0.06] py-4 text-xs dark:border-white/[0.08]">
             <div>
-              <dt className="text-[#6B7280] dark:text-slate-400">Chế độ ảo hóa máy chủ</dt>
+              <dt className="text-[#6B7280] dark:text-slate-400">
+                {tr('Chế độ ảo hóa máy chủ', 'Server virtualization mode')}
+              </dt>
               <dd className="mt-0.5 font-mono font-semibold text-[#111827] dark:text-white">
                 {capabilities?.recommendedRuntimeMode || 'unavailable'}
               </dd>
             </div>
             <div>
-              <dt className="text-[#6B7280] dark:text-slate-400">Phương thức chạy phát hiện</dt>
+              <dt className="text-[#6B7280] dark:text-slate-400">
+                {tr('Phương thức chạy phát hiện', 'Detected deploy method')}
+              </dt>
               <dd className="mt-0.5 font-mono font-semibold text-[#111827] dark:text-white">
                 {capabilities?.deployMethodDetected || 'npm'}
               </dd>
             </div>
             <div>
-              <dt className="text-[#6B7280] dark:text-slate-400">Email hỗ trợ</dt>
+              <dt className="text-[#6B7280] dark:text-slate-400">
+                {tr('Email hỗ trợ', 'Support email')}
+              </dt>
               <dd className="mt-0.5 font-mono text-[#111827] dark:text-white">
                 {capabilities?.supportEmail || 'thienanaccphu12@gmail.com'}
               </dd>
             </div>
             <div>
-              <dt className="text-[#6B7280] dark:text-slate-400">Phiên bản tài khoản</dt>
+              <dt className="text-[#6B7280] dark:text-slate-400">
+                {tr('Vai trò tài khoản', 'Account role')}
+              </dt>
               <dd className="mt-0.5 font-medium text-[#111827] dark:text-white">
-                {user.role === 'admin' ? 'Admin' : 'Người dùng'}
+                {user.role === 'admin' ? 'Admin' : tr('Người dùng', 'User')}
               </dd>
             </div>
           </dl>
@@ -916,7 +1056,7 @@ export function SettingsView({
               className="inline-flex items-center gap-1.5 rounded-full bg-[#111827] px-4 py-2 text-xs font-medium text-white dark:bg-[#0A66FF]"
             >
               <BookOpen className="h-3.5 w-3.5" />
-              <span>Tài liệu (/docs)</span>
+              <span>{tr('Tài liệu (/docs)', 'Documentation (/docs)')}</span>
             </button>
             <button
               type="button"
@@ -924,14 +1064,14 @@ export function SettingsView({
               className="inline-flex items-center gap-1.5 rounded-full bg-[#F3F4F6] px-4 py-2 text-xs font-medium text-[#111827] dark:bg-white/10 dark:text-white"
             >
               <FileText className="h-3.5 w-3.5" />
-              <span>Điều khoản (/terms)</span>
+              <span>{tr('Điều khoản (/terms)', 'Terms (/terms)')}</span>
             </button>
             <button
               type="button"
               onClick={onGoSupport}
               className="inline-flex items-center gap-1.5 rounded-full bg-[#F3F4F6] px-4 py-2 text-xs font-medium text-[#111827] dark:bg-white/10 dark:text-white"
             >
-              <span>Mở Support Ticket</span>
+              <span>{tr('Mở Support Ticket', 'Open Support Ticket')}</span>
             </button>
           </div>
         </div>

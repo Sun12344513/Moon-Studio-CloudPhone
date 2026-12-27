@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import type { LogEntry, LogSource, VmInstance } from '../shared/types';
 import { apiRequest } from '../lib/api';
+import { localizeServerText, useLanguage } from '../lib/i18n';
 
 interface VmConsolePaneProps {
   vm: VmInstance;
@@ -16,19 +17,8 @@ interface VmConsolePaneProps {
   onResetLiveLogs: (logs: LogEntry[]) => void;
 }
 
-const SOURCES: { id: 'all' | LogSource; label: string }[] = [
-  { id: 'all', label: 'Tất cả' },
-  { id: 'qemu', label: 'QEMU' },
-  { id: 'logcat', label: 'Android logcat' },
-  { id: 'system', label: 'System' },
-  { id: 'boot', label: 'Boot' },
-  { id: 'app', label: 'App' },
-  { id: 'event', label: 'Sự kiện' },
-  { id: 'sensor', label: 'Cảm biến' },
-  { id: 'network', label: 'Mạng / Proxy' },
-];
-
 export function VmConsolePane({ vm, liveLogs, onResetLiveLogs }: VmConsolePaneProps) {
+  const { isEn, tr } = useLanguage();
   const [source, setSource] = useState<'all' | LogSource>('all');
   const [query, setQuery] = useState('');
   const [paused, setPaused] = useState(false);
@@ -36,6 +26,18 @@ export function VmConsolePane({ vm, liveLogs, onResetLiveLogs }: VmConsolePanePr
   const [displayedLogs, setDisplayedLogs] = useState<LogEntry[]>([]);
   const [command, setCommand] = useState('');
   const [cmdOutput, setCmdOutput] = useState<string | null>(null);
+
+  const SOURCES: { id: 'all' | LogSource; label: string }[] = [
+    { id: 'all', label: tr('Tất cả', 'All') },
+    { id: 'qemu', label: 'QEMU' },
+    { id: 'logcat', label: 'Android logcat' },
+    { id: 'system', label: 'System' },
+    { id: 'boot', label: 'Boot' },
+    { id: 'app', label: 'App' },
+    { id: 'event', label: tr('Sự kiện', 'Events') },
+    { id: 'sensor', label: tr('Cảm biến', 'Sensors') },
+    { id: 'network', label: tr('Mạng / Proxy', 'Network / Proxy') },
+  ];
 
   const fetchLogs = useCallback(async () => {
     const res = await apiRequest<{ logs: LogEntry[]; logcatAvailable: boolean }>(
@@ -83,19 +85,25 @@ export function VmConsolePane({ vm, liveLogs, onResetLiveLogs }: VmConsolePanePr
       {/* Status overview */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <div className="moon-card rounded-[20px] p-4">
-          <p className="text-xs text-[#6B7280] dark:text-slate-400">Tiến trình QEMU</p>
+          <p className="text-xs text-[#6B7280] dark:text-slate-400">
+            {tr('Tiến trình QEMU', 'QEMU Process')}
+          </p>
           <p className="mt-1 font-mono text-sm font-medium text-[#111827] dark:text-white">
-            {vm.pid ? `PID ${vm.pid}` : 'Chưa chạy'} · {vm.runtimeMode}
+            {vm.pid ? `PID ${vm.pid}` : tr('Chưa chạy', 'Not running')} · {vm.runtimeMode}
           </p>
         </div>
         <div className="moon-card rounded-[20px] p-4">
           <p className="text-xs text-[#6B7280] dark:text-slate-400">Android logcat</p>
           <p className="mt-1 text-sm font-medium text-[#111827] dark:text-white">
-            {logcatAvailable ? 'Đang thu thập qua ADB' : 'Chưa gắn phiên ADB'}
+            {logcatAvailable
+              ? tr('Đang thu thập qua ADB', 'Streaming via ADB')
+              : tr('Chưa gắn phiên ADB', 'No ADB session attached')}
           </p>
         </div>
         <div className="moon-card rounded-[20px] p-4">
-          <p className="text-xs text-[#6B7280] dark:text-slate-400">Trạng thái máy</p>
+          <p className="text-xs text-[#6B7280] dark:text-slate-400">
+            {tr('Trạng thái máy', 'VM Status')}
+          </p>
           <p
             className={`mt-1 text-sm font-semibold ${
               vm.status === 'running'
@@ -108,23 +116,24 @@ export function VmConsolePane({ vm, liveLogs, onResetLiveLogs }: VmConsolePanePr
             }`}
           >
             {vm.status === 'running'
-              ? 'Đang chạy'
+              ? tr('Đang chạy', 'Running')
               : vm.status === 'stopped'
-                ? 'Đã tắt'
+                ? tr('Đã tắt', 'Stopped')
                 : vm.status === 'starting'
-                  ? 'Đang khởi động'
+                  ? tr('Đang khởi động', 'Starting')
                   : vm.status === 'stopping'
-                    ? 'Đang dừng'
-                    : 'Lỗi'}
+                    ? tr('Đang dừng', 'Stopping')
+                    : tr('Lỗi', 'Error')}
           </p>
         </div>
       </div>
 
       {!logcatAvailable && (
         <p className="rounded-xl bg-[#F5F5F7] px-4 py-3 text-xs text-[#4B5563] dark:bg-white/[0.05] dark:text-slate-300">
-          Hiện tại chưa có tiến trình QEMU/ADB gắn với máy ảo này nên Android logcat thực tế chưa
-          phát dòng mới. Các sự kiện server, QEMU preflight, cảm biến, file/APK và chính sách Root vẫn được
-          ghi lại đầy đủ bên dưới (không tạo dữ liệu logcat giả).
+          {tr(
+            'Hiện tại chưa có tiến trình QEMU/ADB gắn với máy ảo này nên Android logcat thực tế chưa phát dòng mới. Các sự kiện server, QEMU preflight, cảm biến, file/APK và chính sách Root vẫn được ghi lại đầy đủ bên dưới (không tạo dữ liệu logcat giả).',
+            'No live QEMU/ADB process is attached to this VM yet, so Android logcat is idle. Server events, QEMU preflight, sensors, files/APK, and Root policy logs are shown below without fabricated logcat output.',
+          )}
         </p>
       )}
 
@@ -153,35 +162,35 @@ export function VmConsolePane({ vm, liveLogs, onResetLiveLogs }: VmConsolePanePr
               <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#6B7280]" />
               <input
                 type="text"
-                aria-label="Tìm kiếm logs"
+                aria-label={tr('Tìm kiếm logs', 'Search logs')}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Tìm trong logs..."
-                className="w-44 rounded-full border border-black/[0.1] bg-[#FAFAFB] py-1.5 pl-8 pr-3 text-xs focus:border-[#0A66FF] focus:outline-none"
+                placeholder={tr('Tìm trong logs...', 'Filter logs...')}
+                className="w-44 rounded-full border border-black/[0.1] bg-[#FAFAFB] py-1.5 pl-8 pr-3 text-xs focus:border-[#0A66FF] focus:outline-none dark:border-white/10 dark:bg-white/[0.04] dark:text-white"
               />
             </div>
             <button
               type="button"
               onClick={() => setPaused((p) => !p)}
-              className="inline-flex items-center gap-1 rounded-full bg-[#F3F4F6] px-3 py-1.5 text-xs font-medium text-[#111827]"
+              className="inline-flex items-center gap-1 rounded-full bg-[#F3F4F6] px-3 py-1.5 text-xs font-medium text-[#111827] dark:bg-white/10 dark:text-white"
             >
               {paused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
-              <span>{paused ? 'Tiếp tục' : 'Tạm dừng'}</span>
+              <span>{paused ? tr('Tiếp tục', 'Resume') : tr('Tạm dừng', 'Pause')}</span>
             </button>
             <button
               type="button"
-              aria-label="Làm mới logs"
+              aria-label={tr('Làm mới logs', 'Refresh logs')}
               onClick={() => void fetchLogs()}
-              className="rounded-full bg-[#F3F4F6] p-1.5 text-[#111827]"
+              className="rounded-full bg-[#F3F4F6] p-1.5 text-[#111827] dark:bg-white/10 dark:text-white"
             >
               <RefreshCw className="h-3.5 w-3.5" />
             </button>
             <a
               href={`/api/vms/${vm.id}/logs/download`}
-              className="inline-flex items-center gap-1 rounded-full bg-[#111827] px-3 py-1.5 text-xs font-medium text-white"
+              className="inline-flex items-center gap-1 rounded-full bg-[#111827] px-3 py-1.5 text-xs font-medium text-white dark:bg-[#0A66FF]"
             >
               <Download className="h-3.5 w-3.5" />
-              <span>Tải log</span>
+              <span>{tr('Tải log', 'Download')}</span>
             </a>
           </div>
         </div>
@@ -189,12 +198,14 @@ export function VmConsolePane({ vm, liveLogs, onResetLiveLogs }: VmConsolePanePr
         {/* Log Stream Surface */}
         <div className="moon-scrollbar mt-4 h-80 overflow-y-auto rounded-[18px] bg-[#0F172A] p-4 font-mono text-[12px] leading-relaxed text-[#E2E8F0]">
           {displayedLogs.length === 0 ? (
-            <p className="text-[#94A3B8]">Chưa có dòng log phù hợp bộ lọc.</p>
+            <p className="text-[#94A3B8]">
+              {tr('Chưa có dòng log phù hợp bộ lọc.', 'No log entries match your filter.')}
+            </p>
           ) : (
             displayedLogs.map((l) => (
               <div key={l.id} className="break-words py-0.5">
                 <span className="text-[#64748B] tabular-nums">
-                  {new Date(l.timestamp).toLocaleTimeString('vi-VN')}
+                  {new Date(l.timestamp).toLocaleTimeString(isEn ? 'en-US' : 'vi-VN')}
                 </span>{' '}
                 <span className="text-[#93C5FD]">[{l.source}]</span>{' '}
                 <span
@@ -206,7 +217,7 @@ export function VmConsolePane({ vm, liveLogs, onResetLiveLogs }: VmConsolePanePr
                         : 'text-[#CBD5E1]'
                   }
                 >
-                  {l.message}
+                  {localizeServerText(l.message, isEn)}
                 </span>
               </div>
             ))
@@ -219,7 +230,10 @@ export function VmConsolePane({ vm, liveLogs, onResetLiveLogs }: VmConsolePanePr
             type="text"
             value={command}
             onChange={(e) => setCommand(e.target.value)}
-            placeholder='Nhập lệnh (thử "help", "status", "info", "sensors", "root-status")'
+            placeholder={tr(
+              'Nhập lệnh (thử "help", "status", "info", "sensors", "root-status")',
+              'Enter command (try "help", "status", "info", "sensors", "root-status")',
+            )}
             className="flex-1 rounded-xl border border-black/[0.12] bg-[#FAFAFB] px-3.5 py-2 font-mono text-xs text-[#111827] focus:border-[#0A66FF] focus:bg-white focus:outline-none dark:border-white/10 dark:bg-white/[0.04] dark:text-white dark:focus:bg-[#0F172A]"
           />
           <button
@@ -227,7 +241,7 @@ export function VmConsolePane({ vm, liveLogs, onResetLiveLogs }: VmConsolePanePr
             className="inline-flex items-center gap-1.5 rounded-full bg-[#0A66FF] px-4 py-2 text-xs font-medium text-white hover:bg-[#0052D6]"
           >
             <Send className="h-3.5 w-3.5" />
-            <span>Gửi</span>
+            <span>{tr('Gửi', 'Run')}</span>
           </button>
         </form>
         {cmdOutput && (

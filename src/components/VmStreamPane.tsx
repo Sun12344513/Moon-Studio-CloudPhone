@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import type { RotationMode, VmInstance } from '../shared/types';
 import { isEditableElementTag } from '../shared/validation';
+import { useLanguage } from '../lib/i18n';
 
 export interface StreamInputPayload {
   type:
@@ -93,6 +94,7 @@ export function VmStreamPane({
   onCreateSupportForVm,
   lastAckMessage,
 }: VmStreamPaneProps) {
+  const { tr } = useLanguage();
   const [zoom, setZoom] = useState(1);
   const [quality, setQuality] = useState<'auto' | 'high' | 'balanced' | 'saver'>('auto');
   const [fullscreen, setFullscreen] = useState(false);
@@ -494,17 +496,17 @@ export function VmStreamPane({
   const mediaStatusLabel = (state: MediaState) => {
     switch (state) {
       case 'requesting':
-        return 'Đang xin quyền...';
+        return tr('Đang xin quyền...', 'Requesting permission...');
       case 'active':
-        return 'Đang truyền trực tiếp';
+        return tr('Đang truyền trực tiếp', 'Streaming live');
       case 'denied':
-        return 'Bị từ chối quyền';
+        return tr('Bị từ chối quyền', 'Permission denied');
       case 'unsupported':
-        return 'Trình duyệt không hỗ trợ';
+        return tr('Trình duyệt không hỗ trợ', 'Unsupported by browser');
       case 'error':
-        return 'Không thể truy cập thiết bị';
+        return tr('Không thể truy cập thiết bị', 'Unable to access device');
       default:
-        return 'Chưa bật';
+        return tr('Chưa bật', 'Off');
     }
   };
 
@@ -512,12 +514,12 @@ export function VmStreamPane({
 
   const runtimeLabel =
     vm.runtimeMode === 'qemu-tcg'
-      ? 'Chế độ tương thích'
+      ? tr('Chế độ tương thích', 'Compatibility Mode')
       : vm.runtimeMode === 'qemu-kvm'
-        ? 'Tăng tốc phần cứng'
+        ? tr('Tăng tốc phần cứng', 'Hardware Accelerated')
         : vm.runtimeMode === 'external-worker'
-          ? 'Worker kết nối'
-          : 'Đang chờ môi trường';
+          ? tr('Worker kết nối', 'Connected Worker')
+          : tr('Đang chờ môi trường', 'Waiting for runtime');
 
   return (
     <div ref={containerRef} className="grid gap-6 lg:grid-cols-12">
@@ -532,7 +534,7 @@ export function VmStreamPane({
                   : 'font-medium text-[#B45309] dark:text-amber-400'
               }
             >
-              WebSocket: {wsConnected ? 'Đã kết nối' : 'Đang kết nối lại...'}
+              WebSocket: {wsConnected ? tr('Đã kết nối', 'Connected') : tr('Đang kết nối lại...', 'Reconnecting...')}
             </span>
             <span aria-hidden="true">·</span>
             <span>{runtimeLabel}</span>
@@ -543,7 +545,7 @@ export function VmStreamPane({
           <div className="flex items-center gap-1.5">
             <button
               type="button"
-              aria-label="Thu nhỏ màn hình"
+              aria-label={tr('Thu nhỏ màn hình', 'Zoom out screen')}
               onClick={() => setZoom((z) => Math.max(0.7, Number((z - 0.1).toFixed(1))))}
               className="rounded-lg p-1.5 hover:bg-[#F3F4F6] dark:hover:bg-white/10"
             >
@@ -554,7 +556,7 @@ export function VmStreamPane({
             </span>
             <button
               type="button"
-              aria-label="Phóng to màn hình"
+              aria-label={tr('Phóng to màn hình', 'Zoom in screen')}
               onClick={() => setZoom((z) => Math.min(1.25, Number((z + 0.1).toFixed(1))))}
               className="rounded-lg p-1.5 hover:bg-[#F3F4F6] dark:hover:bg-white/10"
             >
@@ -562,7 +564,7 @@ export function VmStreamPane({
             </button>
             <button
               type="button"
-              aria-label={fullscreen ? 'Thoát toàn màn hình' : 'Toàn màn hình'}
+              aria-label={fullscreen ? tr('Thoát toàn màn hình', 'Exit fullscreen') : tr('Toàn màn hình', 'Fullscreen')}
               onClick={() => void toggleFullscreen()}
               className="rounded-lg p-1.5 hover:bg-[#F3F4F6] dark:hover:bg-white/10"
             >
@@ -588,7 +590,7 @@ export function VmStreamPane({
             <div
               role="application"
               tabIndex={0}
-              aria-label={`Màn hình CloudPhone ${vm.name} (${vm.displayId})`}
+              aria-label={tr(`Màn hình CloudPhone ${vm.name} (${vm.displayId})`, `CloudPhone screen ${vm.name} (${vm.displayId})`)}
               onFocus={() => setScreenFocused(true)}
               onBlur={() => setScreenFocused(false)}
               onPointerDown={handlePointerDown}
@@ -620,21 +622,33 @@ export function VmStreamPane({
                 </p>
                 <p className="font-display text-base font-semibold leading-snug text-white">
                   {vm.status === 'running'
-                    ? 'Đang chờ luồng hình ảnh CloudPhone'
+                    ? tr('Đang chờ luồng hình ảnh CloudPhone', 'Waiting for CloudPhone video stream')
                     : vm.status === 'starting'
-                      ? 'Đang khởi động máy ảo...'
+                      ? tr('Đang khởi động máy ảo...', 'Starting virtual device...')
                       : vm.status === 'error'
-                        ? 'Không thể khởi động CloudPhone'
-                        : 'Máy ảo đang tắt'}
+                        ? tr('Không thể khởi động CloudPhone', 'Unable to start CloudPhone')
+                        : tr('Máy ảo đang tắt', 'Virtual device is stopped')}
                 </p>
                 <p className="text-[11px] leading-relaxed text-white/65">
                   {vm.status === 'error'
-                    ? `Vui lòng thử lại hoặc liên hệ hỗ trợ. Mã lỗi: ${vm.lastErrorCode || 'MS-VM-001'}.`
+                    ? tr(
+                        `Vui lòng thử lại hoặc liên hệ hỗ trợ. Mã lỗi: ${vm.lastErrorCode || 'MS-VM-001'}.`,
+                        `Please try again or contact support. Error code: ${vm.lastErrorCode || 'MS-VM-001'}.`,
+                      )
                     : vm.runtimeMode === 'unavailable'
-                      ? 'Môi trường ảo hóa chưa sẵn sàng trên máy chủ này. Bạn vẫn có thể kiểm tra đa chạm, xoay màn hình, cảm biến và bàn phím.'
+                      ? tr(
+                          'Môi trường ảo hóa chưa sẵn sàng trên máy chủ này. Bạn vẫn có thể kiểm tra đa chạm, xoay màn hình, cảm biến và bàn phím.',
+                          'The virtualization runtime is not ready on this server yet. You can still test multi-touch, rotation, sensors, and keyboard controls.',
+                        )
                       : kbdEnabled
-                        ? 'Chế độ Bàn phím đang BẬT — chạm vào màn hình để mở bàn phím thiết bị và gõ trực tiếp.'
-                        : 'Chạm, giữ, vuốt, đa chạm (Ctrl+Cuộn để pinch) để điều khiển qua WebSocket.'}
+                        ? tr(
+                            'Chế độ Bàn phím đang BẬT — chạm vào màn hình để mở bàn phím thiết bị và gõ trực tiếp.',
+                            'Keyboard mode is ON — tap the screen to open your device keyboard and type directly.',
+                          )
+                        : tr(
+                            'Chạm, giữ, vuốt, đa chạm (Ctrl+Cuộn để pinch) để điều khiển qua WebSocket.',
+                            'Tap, hold, swipe, multi-touch (Ctrl+Scroll to pinch) to control over WebSocket.',
+                          )}
                 </p>
 
                 {vm.status === 'error' && onCreateSupportForVm && (
@@ -649,7 +663,7 @@ export function VmStreamPane({
                     className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-[#0A66FF] px-3.5 py-1.5 text-[11px] font-medium text-white hover:bg-[#0052D6]"
                   >
                     <LifeBuoy className="h-3.5 w-3.5" />
-                    <span>Tạo vé hỗ trợ ngay</span>
+                    <span>{tr('Tạo vé hỗ trợ ngay', 'Create support ticket')}</span>
                   </button>
                 )}
               </div>
@@ -684,11 +698,11 @@ export function VmStreamPane({
             className="inline-flex items-center gap-1.5 rounded-full bg-[#F3F4F6] px-3.5 py-2 text-xs font-medium text-[#111827] hover:bg-[#E5E7EB] dark:bg-white/10 dark:text-slate-100 dark:hover:bg-white/15"
           >
             <Square className="h-3 w-3" />
-            <span>Đa nhiệm</span>
+            <span>{tr('Đa nhiệm', 'Recents')}</span>
           </button>
           <button
             type="button"
-            aria-label="Giảm âm lượng"
+            aria-label={tr('Giảm âm lượng', 'Volume down')}
             onClick={() => onSendInput({ type: 'key', key: 'vol_down' })}
             className="rounded-full bg-[#F3F4F6] p-2 text-[#111827] hover:bg-[#E5E7EB] dark:bg-white/10 dark:text-slate-100"
           >
@@ -696,7 +710,7 @@ export function VmStreamPane({
           </button>
           <button
             type="button"
-            aria-label="Tăng âm lượng"
+            aria-label={tr('Tăng âm lượng', 'Volume up')}
             onClick={() => onSendInput({ type: 'key', key: 'vol_up' })}
             className="rounded-full bg-[#F3F4F6] p-2 text-[#111827] hover:bg-[#E5E7EB] dark:bg-white/10 dark:text-slate-100"
           >
@@ -704,7 +718,7 @@ export function VmStreamPane({
           </button>
           <button
             type="button"
-            aria-label="Phím nguồn"
+            aria-label={tr('Phím nguồn', 'Power button')}
             onClick={() => onSendInput({ type: 'key', key: 'power' })}
             className="rounded-full bg-[#F3F4F6] p-2 text-[#111827] hover:bg-[#E5E7EB] dark:bg-white/10 dark:text-slate-100"
           >
@@ -716,7 +730,7 @@ export function VmStreamPane({
         <textarea
           ref={imeRef}
           data-moon-ime="true"
-          aria-label="Cầu nối bàn phím thiết bị cho CloudPhone"
+          aria-label={tr('Cầu nối bàn phím thiết bị cho CloudPhone', 'Device keyboard bridge for CloudPhone')}
           autoCapitalize="off"
           autoCorrect="off"
           spellCheck={false}
@@ -753,7 +767,7 @@ export function VmStreamPane({
         {/* Session Telemetry */}
         <div className="moon-card rounded-[24px] p-5">
           <h3 className="font-display text-sm font-semibold text-[#111827] dark:text-white">
-            Thông tin phiên điều khiển
+            {tr('Thông tin phiên điều khiển', 'Session Info')}
           </h3>
           <dl className="mt-3 space-y-2 text-xs">
             <div className="flex justify-between gap-2">
@@ -771,7 +785,7 @@ export function VmStreamPane({
               </dd>
             </div>
             <div className="flex justify-between gap-2">
-              <dt className="text-[#6B7280] dark:text-slate-400">Sự kiện gần nhất</dt>
+              <dt className="text-[#6B7280] dark:text-slate-400">{tr('Sự kiện gần nhất', 'Latest event')}</dt>
               <dd className="font-mono text-[#111827] dark:text-white">{lastCoords ?? '—'}</dd>
             </div>
           </dl>
@@ -787,7 +801,7 @@ export function VmStreamPane({
           <div className="flex items-center justify-between gap-2">
             <h3 className="flex items-center gap-1.5 font-display text-sm font-semibold text-[#111827] dark:text-white">
               <Keyboard className="h-4 w-4 text-[#0A66FF]" aria-hidden="true" />
-              <span>Bàn phím (Keyboard)</span>
+              <span>{tr('Bàn phím (Keyboard)', 'Keyboard')}</span>
             </h3>
             <button
               type="button"
@@ -805,7 +819,7 @@ export function VmStreamPane({
                   : 'bg-[#F3F4F6] text-[#374151] hover:bg-[#E5E7EB] dark:bg-white/10 dark:text-slate-300'
               }`}
             >
-              {kbdEnabled ? 'Đang BẬT' : 'TẮT'}
+              {kbdEnabled ? tr('Đang BẬT', 'ON') : tr('TẮT', 'OFF')}
             </button>
           </div>
 
@@ -818,7 +832,7 @@ export function VmStreamPane({
                 onChange={(e) => setKbdGlobal(e.target.checked)}
                 className="h-3.5 w-3.5 accent-[#0A66FF]"
               />
-              <span>Lắng nghe toàn cục</span>
+              <span>{tr('Lắng nghe toàn cục', 'Global capture')}</span>
             </label>
             {kbdEnabled && (
               <button
@@ -826,15 +840,17 @@ export function VmStreamPane({
                 onClick={() => imeRef.current?.focus({ preventScroll: true })}
                 className="rounded-lg bg-[#EFF6FF] px-2.5 py-1 text-[11px] font-medium text-[#0A66FF] hover:bg-[#DBEAFE] dark:bg-[#0A66FF]/20 dark:text-[#60A5FA]"
               >
-                Mở bàn phím
+                {tr('Mở bàn phím', 'Open keyboard')}
               </button>
             )}
           </div>
 
           <p className="text-[11px] leading-relaxed text-[#6B7280] dark:text-slate-400">
-            Khi bật, chạm vào màn hình CloudPhone sẽ focus bàn phím thiết bị (Gboard/iOS) và hỗ trợ
-            gõ tiếng Việt IME. Không chặn ô nhập liệu website.
-            {lastKeyLabel ? ` Phím gần nhất: "${lastKeyLabel}"` : ''}
+            {tr(
+              'Khi bật, chạm vào màn hình CloudPhone sẽ focus bàn phím thiết bị (Gboard/iOS) và hỗ trợ gõ tiếng Việt IME. Không chặn ô nhập liệu website.',
+              'When enabled, tapping the CloudPhone screen focuses your device keyboard (Gboard/iOS) with full IME support. Website input fields are never blocked.',
+            )}
+            {lastKeyLabel ? tr(` Phím gần nhất: "${lastKeyLabel}"`, ` Last key: "${lastKeyLabel}"`) : ''}
           </p>
         </div>
 
@@ -843,14 +859,14 @@ export function VmStreamPane({
           <div>
             <h3 className="flex items-center gap-1.5 font-display text-sm font-semibold text-[#111827] dark:text-white">
               <RotateCw className="h-4 w-4 text-[#0A66FF]" aria-hidden="true" />
-              <span>Xoay màn hình &amp; Cảm biến</span>
+              <span>{tr('Xoay màn hình & Cảm biến', 'Rotation & Sensors')}</span>
             </h3>
             <div className="mt-3 grid grid-cols-3 gap-1.5">
               {(
                 [
-                  ['portrait', 'Dọc'],
-                  ['landscape', 'Ngang'],
-                  ['auto', 'Tự động'],
+                  ['portrait', tr('Dọc', 'Portrait')],
+                  ['landscape', tr('Ngang', 'Landscape')],
+                  ['auto', tr('Tự động', 'Auto')],
                 ] as const
               ).map(([mode, label]) => (
                 <button
@@ -874,7 +890,7 @@ export function VmStreamPane({
             <div className="flex items-center justify-between text-xs">
               <span className="flex items-center gap-1.5 font-semibold text-[#111827] dark:text-white">
                 <Smartphone className="h-3.5 w-3.5 text-[#0A66FF]" />
-                <span>Lắc máy ảo (Shake)</span>
+                <span>{tr('Lắc máy ảo (Shake)', 'Shake Device')}</span>
               </span>
               {shakeProgress && (
                 <span className="font-mono text-[11px] font-semibold text-[#0A66FF]">
@@ -890,14 +906,14 @@ export function VmStreamPane({
                   onClick={() => triggerShakeSequence(cnt)}
                   className="rounded-xl bg-[#F3F4F6] py-1.5 text-[11px] font-medium text-[#111827] hover:bg-[#E5E7EB] dark:bg-white/10 dark:text-white dark:hover:bg-white/15"
                 >
-                  {cnt === 1 ? '1 lần' : `×${cnt}`}
+                  {cnt === 1 ? tr('1 lần', '1×') : `×${cnt}`}
                 </button>
               ))}
             </div>
             <div className="flex items-center gap-2">
               <input
                 type="number"
-                aria-label="Số lần lắc tùy chỉnh"
+                aria-label={tr('Số lần lắc tùy chỉnh', 'Custom shake count')}
                 min={1}
                 max={50}
                 value={shakeCountInput}
@@ -909,7 +925,7 @@ export function VmStreamPane({
                 onClick={() => triggerShakeSequence(shakeCountInput)}
                 className="flex-1 rounded-xl bg-[#111827] py-1.5 text-[11px] font-medium text-white hover:bg-[#1F2937] dark:bg-[#0A66FF] dark:hover:bg-[#0052D6]"
               >
-                Lắc tùy chỉnh
+                {tr('Lắc tùy chỉnh', 'Custom shake')}
               </button>
               {shakeProgress && (
                 <button
@@ -917,19 +933,19 @@ export function VmStreamPane({
                   onClick={stopShakeSequence}
                   className="rounded-xl bg-[#DC2626] px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-[#B91C1C]"
                 >
-                  Dừng
+                  {tr('Dừng', 'Stop')}
                 </button>
               )}
             </div>
             <div className="grid grid-cols-2 gap-2 text-[11px]">
               <div>
                 <div className="flex justify-between text-[#6B7280] dark:text-slate-400">
-                  <span>Cường độ</span>
+                  <span>{tr('Cường độ', 'Intensity')}</span>
                   <span className="font-mono text-[#111827] dark:text-white">{shakeIntensity}/10</span>
                 </div>
                 <input
                   type="range"
-                  aria-label="Cường độ lắc"
+                  aria-label={tr('Cường độ lắc', 'Shake intensity')}
                   min={1}
                   max={10}
                   value={shakeIntensity}
@@ -939,7 +955,7 @@ export function VmStreamPane({
               </div>
               <div>
                 <label htmlFor="shake-interval" className="block text-[#6B7280] dark:text-slate-400">
-                  Giãn cách (ms)
+                  {tr('Giãn cách (ms)', 'Interval (ms)')}
                 </label>
                 <input
                   id="shake-interval"
@@ -960,7 +976,7 @@ export function VmStreamPane({
             <div className="flex items-center justify-between text-xs">
               <span className="flex items-center gap-1.5 font-semibold text-[#111827] dark:text-white">
                 <Vibrate className="h-3.5 w-3.5 text-[#0A66FF]" />
-                <span>Rung máy ảo Android</span>
+                <span>{tr('Rung máy ảo Android', 'Android VM Vibration')}</span>
               </span>
               <span className="text-[10px] text-[#6B7280] dark:text-slate-400">VM Vibration</span>
             </div>
@@ -972,14 +988,14 @@ export function VmStreamPane({
                   onClick={() => triggerVibrate(rep)}
                   className="rounded-xl bg-[#F3F4F6] py-1.5 text-[11px] font-medium text-[#111827] hover:bg-[#E5E7EB] dark:bg-white/10 dark:text-white dark:hover:bg-white/15"
                 >
-                  {rep === 1 ? '1 lần' : `×${rep}`}
+                  {rep === 1 ? tr('1 lần', '1×') : `×${rep}`}
                 </button>
               ))}
             </div>
             <div className="flex items-center gap-2">
               <input
                 type="number"
-                aria-label="Thời lượng rung máy ảo (ms)"
+                aria-label={tr('Thời lượng rung máy ảo (ms)', 'VM vibration duration (ms)')}
                 min={50}
                 max={10000}
                 step={50}
@@ -992,18 +1008,21 @@ export function VmStreamPane({
                 onClick={() => triggerVibrate(1, vibrateDurationMs)}
                 className="flex-1 rounded-xl bg-[#F3F4F6] py-1.5 text-[11px] font-medium text-[#111827] hover:bg-[#E5E7EB] dark:bg-white/10 dark:text-white dark:hover:bg-white/15"
               >
-                Rung {vibrateDurationMs}ms
+                {tr(`Rung ${vibrateDurationMs}ms`, `Vibrate ${vibrateDurationMs}ms`)}
               </button>
             </div>
             <p className="text-[10px] leading-relaxed text-[#6B7280] dark:text-slate-400">
-              Gửi tín hiệu rung trực tiếp vào máy ảo Android (không làm rung điện thoại thật của bạn).
+              {tr(
+                'Gửi tín hiệu rung trực tiếp vào máy ảo Android (không làm rung điện thoại thật của bạn).',
+                'Sends the vibration signal directly to the Android VM (does not vibrate your physical phone).',
+              )}
             </p>
           </div>
 
           {/* Accelerometer */}
           <div className="space-y-1.5 border-t border-black/[0.06] pt-3 dark:border-white/[0.08]">
             <div className="flex items-center justify-between text-[11px]">
-              <span className="font-medium text-[#374151] dark:text-slate-300">Gia tốc kế (m/s²)</span>
+              <span className="font-medium text-[#374151] dark:text-slate-300">{tr('Gia tốc kế (m/s²)', 'Accelerometer (m/s²)')}</span>
               <span className="font-mono text-[#6B7280] dark:text-slate-400">
                 {accelX.toFixed(1)}, {accelY.toFixed(1)}, {accelZ.toFixed(1)}
               </span>
@@ -1011,7 +1030,7 @@ export function VmStreamPane({
             <div className="grid grid-cols-3 gap-2">
               <input
                 type="range"
-                aria-label="Gia tốc X"
+                aria-label={tr('Gia tốc X', 'Acceleration X')}
                 min={-20}
                 max={20}
                 step={0.5}
@@ -1025,7 +1044,7 @@ export function VmStreamPane({
               />
               <input
                 type="range"
-                aria-label="Gia tốc Y"
+                aria-label={tr('Gia tốc Y', 'Acceleration Y')}
                 min={-20}
                 max={20}
                 step={0.5}
@@ -1039,7 +1058,7 @@ export function VmStreamPane({
               />
               <input
                 type="range"
-                aria-label="Gia tốc Z"
+                aria-label={tr('Gia tốc Z', 'Acceleration Z')}
                 min={-20}
                 max={20}
                 step={0.5}
@@ -1057,7 +1076,7 @@ export function VmStreamPane({
           {/* Orientation */}
           <div className="space-y-1.5">
             <div className="flex items-center justify-between text-[11px]">
-              <span className="font-medium text-[#374151] dark:text-slate-300">Hướng (°)</span>
+              <span className="font-medium text-[#374151] dark:text-slate-300">{tr('Hướng (°)', 'Orientation (°)')}</span>
               <span className="font-mono text-[#6B7280] dark:text-slate-400">
                 {azimuth} / {pitch} / {roll}
               </span>
@@ -1112,7 +1131,10 @@ export function VmStreamPane({
             Camera &amp; Micro (Passthrough)
           </h3>
           <p className="text-[11px] leading-relaxed text-[#6B7280] dark:text-slate-400">
-            Chỉ xin quyền trình duyệt khi bạn bấm bật. Không ghi hình, không ghi âm và không lưu trữ.
+            {tr(
+              'Chỉ xin quyền trình duyệt khi bạn bấm bật. Không ghi hình, không ghi âm và không lưu trữ.',
+              'Browser permission is only requested when you turn it on. Nothing is recorded or stored.',
+            )}
           </p>
 
           <div className="space-y-2.5">
@@ -1133,7 +1155,7 @@ export function VmStreamPane({
                 }`}
               >
                 {camState === 'active' ? <CameraOff className="h-3.5 w-3.5" /> : <Camera className="h-3.5 w-3.5" />}
-                <span>{camState === 'active' ? 'Tắt' : 'Bật'}</span>
+                <span>{camState === 'active' ? tr('Tắt', 'Off') : tr('Bật', 'On')}</span>
               </button>
             </div>
             {camState === 'active' && (
@@ -1162,7 +1184,7 @@ export function VmStreamPane({
                 }`}
               >
                 {micState === 'active' ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
-                <span>{micState === 'active' ? 'Tắt' : 'Bật'}</span>
+                <span>{micState === 'active' ? tr('Tắt', 'Off') : tr('Bật', 'On')}</span>
               </button>
             </div>
             {micState === 'active' && (
@@ -1179,15 +1201,15 @@ export function VmStreamPane({
         {/* Stream Quality */}
         <div className="moon-card rounded-[24px] p-5">
           <h3 className="font-display text-sm font-semibold text-[#111827] dark:text-white">
-            Chất lượng stream
+            {tr('Chất lượng stream', 'Stream quality')}
           </h3>
           <div className="mt-3 grid grid-cols-2 gap-1.5">
             {(
               [
-                ['auto', 'Tự động'],
-                ['high', 'Cao (1080p)'],
-                ['balanced', 'Cân bằng'],
-                ['saver', 'Tiết kiệm'],
+                ['auto', tr('Tự động', 'Auto')],
+                ['high', tr('Cao (1080p)', 'High (1080p)')],
+                ['balanced', tr('Cân bằng', 'Balanced')],
+                ['saver', tr('Tiết kiệm', 'Data Saver')],
               ] as const
             ).map(([key, label]) => (
               <button

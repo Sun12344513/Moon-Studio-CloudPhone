@@ -19,6 +19,7 @@ import type {
   VmStatus,
 } from '../shared/types';
 import { formatBytes, formatUptime } from '../shared/validation';
+import { useLanguage } from '../lib/i18n';
 import { RuntimeSetupCard } from './RuntimeSetupCard';
 
 interface DashboardViewProps {
@@ -68,6 +69,7 @@ export function DashboardView({
   onGoSettings,
   onCreateSupportForVm,
 }: DashboardViewProps) {
+  const { lang, tr } = useLanguage();
   const [showCreate, setShowCreate] = useState(false);
   const [name, setName] = useState(`Moon Pixel ${String(vms.length + 1).padStart(2, '0')}`);
   const [cpuCores, setCpuCores] = useState(Math.min(2, maxCpuPerVm));
@@ -83,21 +85,32 @@ export function DashboardView({
     runtimeState?.phase === 'Ready' ||
     (capabilities !== null && capabilities.recommendedRuntimeMode !== 'unavailable');
 
+  const statusLabel: Record<VmStatus, string> = {
+    running: tr('Đang chạy', 'Running'),
+    stopped: tr('Đã tắt', 'Stopped'),
+    starting: tr('Đang khởi động', 'Starting'),
+    stopping: tr('Đang dừng', 'Stopping'),
+    error: tr('Lỗi', 'Error'),
+  };
+
   const remaining = Math.max(0, quota - vms.length);
   const canCreate = remaining > 0;
 
   const accountStatusText =
     user.accountType === 'gmail_verified'
-      ? 'Gmail đã xác minh'
+      ? tr('Gmail đã xác minh', 'Verified Gmail')
       : user.accountType === 'gmail_unverified'
-        ? 'Gmail chưa xác minh'
-        : `Tài khoản khách (${user.guestDaysRemaining ?? 30} ngày còn lại)`;
+        ? tr('Gmail chưa xác minh', 'Unverified Gmail')
+        : tr(
+            `Tài khoản khách (${user.guestDaysRemaining ?? 30} ngày còn lại)`,
+            `Guest account (${user.guestDaysRemaining ?? 30} days left)`,
+          );
 
   const handleCreateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setCreateError(null);
     if (!name.trim()) {
-      setCreateError('Vui lòng nhập tên máy CloudPhone.');
+      setCreateError(tr('Vui lòng nhập tên máy CloudPhone.', 'Please enter a CloudPhone name.'));
       return;
     }
     setCreating(true);
@@ -124,13 +137,13 @@ export function DashboardView({
   return (
     <div className="space-y-8 animate-moon-fade">
       {/* Greeting Header */}
-      <div className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
+        <div className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="text-xs font-medium text-[#6B7280] dark:text-slate-400">
             @{user.username} · {accountStatusText}
           </p>
           <h1 className="mt-1 font-display text-3xl font-semibold tracking-tight text-[#111827] dark:text-white">
-            Xin chào, {user.displayName}
+            {tr(`Xin chào, ${user.displayName}`, `Welcome back, ${user.displayName}`)}
           </h1>
         </div>
         <button
@@ -144,7 +157,7 @@ export function DashboardView({
           className="inline-flex items-center gap-2 whitespace-nowrap shrink-0 rounded-full bg-[#0A66FF] px-5 py-2.5 text-sm font-medium text-white shadow-[0_6px_18px_rgba(10,102,255,0.2)] transition-all hover:bg-[#0052D6] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
         >
           <Plus className="h-4 w-4" aria-hidden="true" />
-          <span>Tạo CloudPhone</span>
+          <span>{tr('Tạo CloudPhone', 'Create CloudPhone')}</span>
         </button>
       </div>
 
@@ -154,8 +167,17 @@ export function DashboardView({
           <div className="flex items-start gap-2.5">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
             <span>
-              Bạn đang dùng tài khoản khách. Liên kết Gmail trước khi hết{' '}
-              <strong className="tabular-nums">{user.guestDaysRemaining ?? 30} ngày</strong> để tránh tự động xóa tài khoản và máy ảo.
+              {lang === 'en' ? (
+                <>
+                  You are using a guest account. Link a Gmail before{' '}
+                  <strong className="tabular-nums">{user.guestDaysRemaining ?? 30} days</strong> expire to avoid automatic deletion of your account and virtual devices.
+                </>
+              ) : (
+                <>
+                  Bạn đang dùng tài khoản khách. Liên kết Gmail trước khi hết{' '}
+                  <strong className="tabular-nums">{user.guestDaysRemaining ?? 30} ngày</strong> để tránh tự động xóa tài khoản và máy ảo.
+                </>
+              )}
             </span>
           </div>
           <button
@@ -163,7 +185,7 @@ export function DashboardView({
             onClick={onGoSettings}
             className="whitespace-nowrap shrink-0 text-xs font-semibold text-[#92400E] underline underline-offset-2"
           >
-            Liên kết Gmail
+            {tr('Liên kết Gmail', 'Link Gmail')}
           </button>
         </div>
       )}
@@ -173,25 +195,25 @@ export function DashboardView({
       {/* Quota Summary Strip */}
       <div className="grid grid-cols-2 gap-6 border-y border-black/[0.06] py-5 md:grid-cols-4 dark:border-white/[0.08]">
         <div>
-          <p className="text-xs text-[#6B7280] dark:text-slate-400">Máy đã tạo</p>
+          <p className="text-xs text-[#6B7280] dark:text-slate-400">{tr('Máy đã tạo', 'Devices created')}</p>
           <p className="mt-1 font-display text-2xl font-semibold tabular-nums text-[#111827] dark:text-white">
             {vms.length} / {quota}
           </p>
         </div>
         <div>
-          <p className="text-xs text-[#6B7280] dark:text-slate-400">Quota còn lại</p>
+          <p className="text-xs text-[#6B7280] dark:text-slate-400">{tr('Quota còn lại', 'Remaining quota')}</p>
           <p className="mt-1 font-display text-2xl font-semibold tabular-nums text-[#111827] dark:text-white">
-            {remaining} máy
+            {lang === 'en' ? `${remaining} devices` : `${remaining} máy`}
           </p>
         </div>
         <div>
-          <p className="text-xs text-[#6B7280] dark:text-slate-400">Đang chạy</p>
+          <p className="text-xs text-[#6B7280] dark:text-slate-400">{tr('Đang chạy', 'Running')}</p>
           <p className="mt-1 font-display text-2xl font-semibold tabular-nums text-[#111827] dark:text-white">
             {vms.filter((v) => v.status === 'running').length}
           </p>
         </div>
         <div>
-          <p className="text-xs text-[#6B7280] dark:text-slate-400">Giới hạn mỗi máy</p>
+          <p className="text-xs text-[#6B7280] dark:text-slate-400">{tr('Giới hạn mỗi máy', 'Limit per device')}</p>
           <p className="mt-1 font-display text-2xl font-semibold tabular-nums text-[#111827] dark:text-white">
             {maxCpuPerVm}C · {maxRamMbPerVm}MB
           </p>
@@ -205,11 +227,13 @@ export function DashboardView({
             <Smartphone className="h-7 w-7" aria-hidden="true" />
           </div>
           <h2 className="mt-5 font-display text-xl font-semibold text-[#111827] dark:text-white">
-            Chưa có CloudPhone nào
+            {tr('Chưa có CloudPhone nào', 'No CloudPhone yet')}
           </h2>
           <p className="mt-2 max-w-md text-sm text-[#6B7280] dark:text-slate-400">
-            Khởi tạo máy ảo Android 15 đầu tiên của bạn để quản lý màn hình, thư mục, APK và nhật
-            ký vận hành.
+            {tr(
+              'Khởi tạo máy ảo Android 15 đầu tiên của bạn để quản lý màn hình, thư mục, APK và nhật ký vận hành.',
+              'Create your first Android 15 virtual device to manage its screen, files, APKs, and logs.',
+            )}
           </p>
           <button
             type="button"
@@ -217,7 +241,7 @@ export function DashboardView({
             className="mt-6 inline-flex items-center gap-2 rounded-full bg-[#0A66FF] px-6 py-2.5 text-sm font-medium text-white hover:bg-[#0052D6]"
           >
             <Plus className="h-4 w-4" aria-hidden="true" />
-            <span>Tạo máy đầu tiên</span>
+            <span>{tr('Tạo máy đầu tiên', 'Create first device')}</span>
           </button>
         </div>
       ) : (
@@ -240,29 +264,29 @@ export function DashboardView({
                     </p>
                   </div>
                   <span className={`whitespace-nowrap shrink-0 text-xs font-semibold ${meta.textClass}`}>
-                    {meta.label}
+                    {statusLabel[vm.status]}
                   </span>
                 </div>
 
                 <dl className="mt-5 grid grid-cols-2 gap-x-4 gap-y-3 border-t border-black/[0.06] pt-4 text-sm dark:border-white/[0.08]">
                   <div>
-                    <dt className="text-xs text-[#6B7280] dark:text-slate-400">Hệ điều hành</dt>
+                    <dt className="text-xs text-[#6B7280] dark:text-slate-400">{tr('Hệ điều hành', 'OS')}</dt>
                     <dd className="font-medium text-[#111827] dark:text-white">{vm.androidVersion}</dd>
                   </div>
                   <div>
-                    <dt className="text-xs text-[#6B7280] dark:text-slate-400">Thời gian chạy</dt>
+                    <dt className="text-xs text-[#6B7280] dark:text-slate-400">{tr('Thời gian chạy', 'Uptime')}</dt>
                     <dd className="font-mono text-[13px] tabular-nums text-[#111827] dark:text-white">
                       {vm.status === 'running' ? formatUptime(vm.uptimeSeconds) : '—'}
                     </dd>
                   </div>
                   <div>
-                    <dt className="text-xs text-[#6B7280] dark:text-slate-400">CPU cấp phát</dt>
+                    <dt className="text-xs text-[#6B7280] dark:text-slate-400">{tr('CPU cấp phát', 'CPU')}</dt>
                     <dd className="font-mono text-[13px] tabular-nums text-[#111827] dark:text-white">
                       {vm.cpuCores} Core
                     </dd>
                   </div>
                   <div>
-                    <dt className="text-xs text-[#6B7280] dark:text-slate-400">RAM cấp phát</dt>
+                    <dt className="text-xs text-[#6B7280] dark:text-slate-400">{tr('RAM cấp phát', 'RAM')}</dt>
                     <dd className="font-mono text-[13px] tabular-nums text-[#111827] dark:text-white">
                       {vm.ramMb} MB
                     </dd>
@@ -270,9 +294,16 @@ export function DashboardView({
                 </dl>
 
                 <p className="mt-3 text-xs text-[#6B7280] dark:text-slate-400">
-                  Bộ nhớ: <span className="font-mono tabular-nums text-[#111827] dark:text-white">{formatBytes(vm.storageUsedBytes)}</span>
+                  {tr('Bộ nhớ', 'Storage')}: <span className="font-mono tabular-nums text-[#111827] dark:text-white">{formatBytes(vm.storageUsedBytes)}</span>
                   <span aria-hidden="true"> · </span>
-                  Root: <span className="font-medium text-[#111827] dark:text-white">{vm.rootPolicy.mode === 'on' ? 'ON' : vm.rootPolicy.mode === 'off' ? 'OFF' : 'Theo ứng dụng'}</span>
+                  Root:{' '}
+                  <span className="font-medium text-[#111827] dark:text-white">
+                    {vm.rootPolicy.mode === 'on'
+                      ? 'ON'
+                      : vm.rootPolicy.mode === 'off'
+                        ? 'OFF'
+                        : tr('Theo ứng dụng', 'Per-app')}
+                  </span>
                 </p>
 
                 {vm.lastError && (
@@ -286,7 +317,7 @@ export function DashboardView({
                       onClick={() => onCreateSupportForVm(vm.displayId)}
                       className="font-semibold underline underline-offset-2 hover:opacity-80"
                     >
-                      Tạo vé hỗ trợ ngay
+                      {tr('Tạo vé hỗ trợ ngay', 'Create support ticket')}
                     </button>
                   </div>
                 )}
@@ -299,7 +330,7 @@ export function DashboardView({
                       className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-[#111827] px-3 py-2 text-xs font-medium text-white transition-colors hover:bg-[#1F2937] dark:bg-white/15 dark:hover:bg-white/25"
                     >
                       <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Mở máy</span>
+                      <span>{tr('Mở máy', 'Open')}</span>
                     </button>
 
                     {vm.status !== 'running' ? (
@@ -312,7 +343,7 @@ export function DashboardView({
                         title={
                           runtimeReady
                             ? 'Start CloudPhone'
-                            : 'Runtime is still preparing on this server'
+                            : tr('Runtime đang được chuẩn bị trên máy chủ', 'Runtime is still preparing on this server')
                         }
                       >
                         {isBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
@@ -322,13 +353,13 @@ export function DashboardView({
                       <button
                         type="button"
                         disabled={isBusy}
-                        aria-label={`Tắt ${vm.name}`}
+                        aria-label={tr(`Tắt ${vm.name}`, `Stop ${vm.name}`)}
                         onClick={() => runAction(vm.id, () => onStopVm(vm.id))}
                         className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-[#FEF2F2] px-3 py-2 text-xs font-medium text-[#B91C1C] transition-colors hover:bg-[#FEE2E2] disabled:opacity-50 dark:bg-red-950/50 dark:text-red-300 dark:hover:bg-red-950/80"
-                        title="Tắt máy"
+                        title={tr('Tắt máy', 'Stop')}
                       >
                         {isBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Square className="h-3.5 w-3.5" />}
-                        <span>Tắt máy</span>
+                        <span>{tr('Tắt máy', 'Stop')}</span>
                       </button>
                     )}
                   </div>
@@ -337,25 +368,25 @@ export function DashboardView({
                     <button
                       type="button"
                       disabled={isBusy}
-                      aria-label={`Khởi động lại ${vm.name}`}
+                      aria-label={tr(`Khởi động lại ${vm.name}`, `Restart ${vm.name}`)}
                       onClick={() => runAction(vm.id, () => onRestartVm(vm.id))}
                       className="inline-flex items-center gap-1.5 rounded-full bg-[#F3F4F6] px-3 py-1.5 text-[11px] font-medium text-[#374151] transition-colors hover:bg-[#E5E7EB] disabled:opacity-50 dark:bg-white/10 dark:text-slate-200 dark:hover:bg-white/15"
-                      title="Khởi động lại"
+                      title={tr('Khởi động lại', 'Restart')}
                     >
                       <RotateCw className="h-3.5 w-3.5" />
-                      <span>Khởi động lại</span>
+                      <span>{tr('Khởi động lại', 'Restart')}</span>
                     </button>
 
                     <button
                       type="button"
                       disabled={isBusy}
-                      aria-label={`Xóa ${vm.name}`}
+                      aria-label={tr(`Xóa ${vm.name}`, `Delete ${vm.name}`)}
                       onClick={() => setConfirmDeleteId(vm.id)}
                       className="inline-flex items-center gap-1.5 rounded-full bg-[#F3F4F6] px-3 py-1.5 text-[11px] font-medium text-[#6B7280] transition-colors hover:bg-[#FEE2E2] hover:text-[#B91C1C] disabled:opacity-50 dark:bg-white/10 dark:text-slate-300 dark:hover:bg-red-950/60 dark:hover:text-red-300"
-                      title="Xóa máy"
+                      title={tr('Xóa máy', 'Delete')}
                     >
                       <Trash2 className="h-3.5 w-3.5" />
-                      <span>Xóa</span>
+                      <span>{tr('Xóa', 'Delete')}</span>
                     </button>
                   </div>
                 </div>
@@ -376,11 +407,11 @@ export function DashboardView({
           <div className="moon-card w-full max-w-md rounded-[28px] p-7 animate-moon-scale">
             <div className="flex items-center justify-between">
               <h2 id="create-vm-title" className="font-display text-xl font-semibold text-[#111827] dark:text-white">
-                Tạo CloudPhone mới
+                {tr('Tạo CloudPhone mới', 'Create New CloudPhone')}
               </h2>
               <button
                 type="button"
-                aria-label="Đóng"
+                aria-label={tr('Đóng', 'Close')}
                 onClick={() => setShowCreate(false)}
                 className="rounded-full p-1.5 text-[#6B7280] hover:bg-[#F3F4F6] hover:text-[#111827] dark:hover:bg-white/10 dark:hover:text-white"
               >
@@ -397,7 +428,7 @@ export function DashboardView({
 
               <div>
                 <label htmlFor="vm-name" className="block text-xs font-medium text-[#374151] dark:text-slate-300">
-                  Tên máy ảo
+                  {tr('Tên máy ảo', 'Device name')}
                 </label>
                 <input
                   id="vm-name"
@@ -442,7 +473,7 @@ export function DashboardView({
                 </div>
                 <div>
                   <label htmlFor="vm-disk" className="block text-xs font-medium text-[#374151] dark:text-slate-300">
-                    Ổ đĩa (GB)
+                    {tr('Ổ đĩa (GB)', 'Disk (GB)')}
                   </label>
                   <input
                     id="vm-disk"
@@ -463,11 +494,14 @@ export function DashboardView({
                   onChange={(e) => setAutoRestart(e.target.checked)}
                   className="h-4 w-4 accent-[#0A66FF]"
                 />
-                <span>Tự động khởi động lại khi tiến trình QEMU gặp lỗi</span>
+                <span>{tr('Tự động khởi động lại khi tiến trình QEMU gặp lỗi', 'Auto-restart if QEMU process crashes')}</span>
               </label>
 
               <p className="text-xs text-[#6B7280] dark:text-slate-400">
-                Cấu hình mặc định: Android 15 (AOSP) · Hồ sơ phần cứng kiểu Google Pixel · Ưu tiên TCG (không bắt buộc KVM).
+                {tr(
+                  'Cấu hình mặc định: Android 15 (AOSP) · Hồ sơ phần cứng kiểu Google Pixel · Ưu tiên TCG (không bắt buộc KVM).',
+                  'Default profile: Android 15 (AOSP) · Google Pixel-style hardware · TCG-first (KVM optional).',
+                )}
               </p>
 
               <div className="flex justify-end gap-2.5 pt-2">
@@ -476,7 +510,7 @@ export function DashboardView({
                   onClick={() => setShowCreate(false)}
                   className="rounded-full bg-[#F3F4F6] px-5 py-2.5 text-sm font-medium text-[#111827] dark:bg-white/10 dark:text-white"
                 >
-                  Hủy
+                  {tr('Hủy', 'Cancel')}
                 </button>
                 <button
                   type="submit"
@@ -484,7 +518,7 @@ export function DashboardView({
                   className="inline-flex items-center gap-2 rounded-full bg-[#0A66FF] px-5 py-2.5 text-sm font-medium text-white hover:bg-[#0052D6] disabled:opacity-60"
                 >
                   {creating && <Loader2 className="h-4 w-4 animate-spin" />}
-                  <span>Tạo máy</span>
+                  <span>{tr('Tạo máy', 'Create')}</span>
                 </button>
               </div>
             </form>
@@ -501,10 +535,18 @@ export function DashboardView({
         >
           <div className="moon-card w-full max-w-sm rounded-[24px] p-6 animate-moon-scale">
             <h3 className="font-display text-lg font-semibold text-[#111827] dark:text-white">
-              Xóa máy CloudPhone?
+              {tr('Xóa máy CloudPhone?', 'Delete CloudPhone?')}
             </h3>
             <p className="mt-2 text-sm text-[#6B7280] dark:text-slate-400">
-              Toàn bộ tệp lưu trữ trong <span className="font-mono text-[#111827] dark:text-slate-200">/storage/emulated/0</span> và logs của máy này sẽ bị xóa vĩnh viễn.
+              {lang === 'en' ? (
+                <>
+                  All stored files in <span className="font-mono text-[#111827] dark:text-slate-200">/storage/emulated/0</span> and logs for this device will be permanently deleted.
+                </>
+              ) : (
+                <>
+                  Toàn bộ tệp lưu trữ trong <span className="font-mono text-[#111827] dark:text-slate-200">/storage/emulated/0</span> và logs của máy này sẽ bị xóa vĩnh viễn.
+                </>
+              )}
             </p>
             <div className="mt-5 flex justify-end gap-2.5">
               <button
@@ -512,7 +554,7 @@ export function DashboardView({
                 onClick={() => setConfirmDeleteId(null)}
                 className="rounded-full bg-[#F3F4F6] px-4 py-2 text-sm font-medium text-[#111827] dark:bg-white/10 dark:text-white"
               >
-                Hủy
+                {tr('Hủy', 'Cancel')}
               </button>
               <button
                 type="button"
@@ -523,7 +565,7 @@ export function DashboardView({
                 }}
                 className="rounded-full bg-[#DC2626] px-4 py-2 text-sm font-medium text-white hover:bg-[#B91C1C]"
               >
-                Xác nhận xóa
+                {tr('Xác nhận xóa', 'Confirm delete')}
               </button>
             </div>
           </div>

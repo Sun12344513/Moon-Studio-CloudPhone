@@ -8,6 +8,7 @@ import {
   Smartphone,
   Terminal,
 } from 'lucide-react';
+import { useLanguage } from '../lib/i18n';
 import { BrandLogo, MoonWordmark } from './BrandLogo';
 
 interface LandingPageProps {
@@ -33,6 +34,7 @@ export function LandingPage({
   adminClaimed,
   supportEmail,
 }: LandingPageProps) {
+  const { lang, toggleLang, tr } = useLanguage();
   const [heroError, setHeroError] = useState(false);
   const [streamError, setStreamError] = useState(false);
   const [archError, setArchError] = useState(false);
@@ -76,10 +78,8 @@ export function LandingPage({
 
   return (
     <div className="min-h-screen bg-[#F5F5F7] text-[#111827] dark:bg-[#0B0F17] dark:text-slate-100">
-      {/* Top Bar Contract: 3 zones separated by gap-8 */}
       <header className="glass-bar sticky top-0 z-40 border-b border-black/[0.06] dark:border-white/[0.08]">
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-8 px-6">
-          {/* Zone 1: Brand mark & dual-color wordmark */}
           <a
             href="#top"
             className="flex items-center gap-2.5 whitespace-nowrap shrink-0 text-[17px]"
@@ -88,67 +88,79 @@ export function LandingPage({
             <MoonWordmark suffix="CloudPhone" />
           </a>
 
-          {/* Zone 2: Clean single-line text nav links */}
           <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-[#4B5563] dark:text-slate-300">
             <a
               href="#features"
               className="whitespace-nowrap shrink-0 transition-colors hover:text-[#111827] dark:hover:text-white"
             >
-              Tính năng
+              {tr('Tính năng', 'Features')}
             </a>
             <a
               href="#architecture"
               className="whitespace-nowrap shrink-0 transition-colors hover:text-[#111827] dark:hover:text-white"
             >
-              Trải nghiệm
+              {tr('Trải nghiệm', 'Experience')}
             </a>
             <button
               type="button"
               onClick={onOpenDocs}
               className="whitespace-nowrap shrink-0 transition-colors hover:text-[#111827] dark:hover:text-white"
             >
-              Tài liệu
+              {tr('Tài liệu', 'Docs')}
             </button>
             <button
               type="button"
               onClick={onOpenTerms}
               className="whitespace-nowrap shrink-0 transition-colors hover:text-[#111827] dark:hover:text-white"
             >
-              Điều khoản
+              {tr('Điều khoản', 'Terms')}
             </button>
           </nav>
 
-          {/* Zone 3: Primary action */}
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={toggleLang}
+              aria-label={tr('Chuyển sang Tiếng Anh', 'Switch to Vietnamese')}
+              className="whitespace-nowrap shrink-0 rounded-full bg-white px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-[#111827] shadow-[0_1px_3px_rgba(17,24,39,0.08)] hover:bg-[#F3F4F6] dark:bg-white/10 dark:text-white dark:hover:bg-white/15"
+            >
+              {lang === 'en' ? 'EN' : 'VI'}
+            </button>
             <button
               type="button"
               onClick={onOpenLogin}
               className="whitespace-nowrap shrink-0 rounded-full bg-[#111827] px-4 py-2 text-xs font-medium text-white transition-all duration-200 hover:bg-[#1F2937] active:scale-[0.98] dark:bg-[#0A66FF] dark:hover:bg-[#0052D6]"
             >
-              Đăng nhập
+              {tr('Đăng nhập', 'Sign in')}
             </button>
           </div>
         </div>
       </header>
 
       <main id="top">
-        {/* Hero Section */}
         <section className="mx-auto max-w-6xl px-6 pt-16 pb-20 lg:pt-24 lg:pb-24">
           <div className="grid items-center gap-12 lg:grid-cols-12">
             <div className="lg:col-span-6 animate-moon-rise">
               <p className="text-sm font-medium text-[#0A66FF]">
-                Hệ sinh thái Moon Studio · Android 15 CloudPhone
+                {tr(
+                  'Hệ sinh thái Moon Studio · Android 15 CloudPhone',
+                  'Moon Studio Ecosystem · Android 15 CloudPhone',
+                )}
               </p>
               <h1
                 className="mt-4 font-display font-semibold leading-[1.08] tracking-[-0.03em] text-[#111827] dark:text-white"
                 style={{ fontSize: 'clamp(2.2rem, 3.6vw, 3.3rem)' }}
               >
-                Điện thoại Android thật, vận hành ngay trên trình duyệt.
+                {tr(
+                  'Điện thoại Android thật, vận hành ngay trên trình duyệt.',
+                  'Real Android devices running right in your browser.',
+                )}
               </h1>
               <p className="mt-5 max-w-xl text-[16px] leading-relaxed text-[#4B5563] dark:text-slate-300">
-                Tạo, khởi động và điều khiển từ xa nhiều máy Android 15 CloudPhone với CPU và RAM riêng.
-                Tích hợp streaming màn hình mượt mà, đa chạm, xoay màn hình, cảm biến, File Manager,
-                quản lý APK và Root Manager ngay trong trình duyệt.
+                {tr(
+                  'Tạo, khởi động và điều khiển từ xa nhiều máy Android 15 CloudPhone với CPU và RAM riêng. Tích hợp streaming màn hình mượt mà, đa chạm, xoay màn hình, cảm biến, File Manager, quản lý APK và Root Manager ngay trong trình duyệt.',
+                  'Create, launch, and remotely control Android 15 CloudPhones with dedicated CPU and RAM. Smooth streaming, multi-touch, screen rotation, sensors, File Manager, APK management, and Root Manager built in.',
+                )}
               </p>
 
               <div className="mt-8 flex flex-wrap items-center gap-4">
@@ -157,7 +169,7 @@ export function LandingPage({
                   onClick={onOpenRegister}
                   className="inline-flex items-center gap-2 whitespace-nowrap shrink-0 rounded-full bg-[#0A66FF] px-6 py-3 text-sm font-medium text-white shadow-[0_8px_24px_rgba(10,102,255,0.22)] transition-all duration-200 hover:bg-[#0052D6] active:scale-[0.98]"
                 >
-                  <span>Đăng ký tài khoản</span>
+                  <span>{tr('Đăng ký tài khoản', 'Create account')}</span>
                   <ArrowRight className="h-4 w-4" aria-hidden="true" />
                 </button>
                 <button
@@ -165,14 +177,14 @@ export function LandingPage({
                   onClick={onOpenDocs}
                   className="inline-flex items-center gap-2 whitespace-nowrap shrink-0 rounded-full bg-white px-6 py-3 text-sm font-medium text-[#111827] shadow-[0_1px_3px_rgba(17,24,39,0.08)] transition-all duration-200 hover:bg-[#F9FAFB] active:scale-[0.98] dark:bg-white/10 dark:text-white dark:hover:bg-white/15"
                 >
-                  Xem tài liệu
+                  {tr('Xem tài liệu', 'Read docs')}
                 </button>
               </div>
 
               <div className="mt-7 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-[13px] text-[#6B7280] dark:text-slate-400">
-                <span className="whitespace-nowrap">Tối đa 3 CloudPhone / tài khoản</span>
-                <span className="whitespace-nowrap">CPU &amp; RAM riêng biệt</span>
-                <span className="whitespace-nowrap">Hỗ trợ khách hàng tận tâm</span>
+                <span className="whitespace-nowrap">{tr('Tối đa 3 CloudPhone / tài khoản', 'Up to 3 CloudPhones / account')}</span>
+                <span className="whitespace-nowrap">{tr('CPU & RAM riêng biệt', 'Dedicated CPU & RAM')}</span>
+                <span className="whitespace-nowrap">{tr('Hỗ trợ khách hàng tận tâm', 'Dedicated support')}</span>
               </div>
             </div>
 
@@ -188,7 +200,10 @@ export function LandingPage({
                 ) : (
                   <img
                     src={HERO_IMG}
-                    alt="Minh họa điện thoại Android 15 phong cách Google Pixel vận hành trên Moon Studio CloudPhone"
+                    alt={tr(
+                      'Minh họa điện thoại Android 15 phong cách Google Pixel vận hành trên Moon Studio CloudPhone',
+                      'Google Pixel-style Android 15 phone running on Moon Studio CloudPhone',
+                    )}
                     referrerPolicy="no-referrer"
                     onError={() => setHeroError(true)}
                     className="aspect-[16/10] w-full object-cover"
@@ -198,7 +213,6 @@ export function LandingPage({
             </div>
           </div>
 
-          {/* Crisp specification strip below hero */}
           <div
             data-reveal
             className="mt-16 grid grid-cols-2 gap-8 border-t border-black/[0.08] pt-10 md:grid-cols-4 dark:border-white/[0.08]"
@@ -208,15 +222,15 @@ export function LandingPage({
                 Android 15
               </p>
               <p className="mt-1 text-sm text-[#6B7280] dark:text-slate-400">
-                Giao diện thân thiện kiểu Google Pixel
+                {tr('Giao diện thân thiện kiểu Google Pixel', 'Clean Google Pixel-style interface')}
               </p>
             </div>
             <div>
               <p className="font-display text-2xl font-semibold tabular-nums text-[#111827] dark:text-white">
-                Đa thiết bị
+                {tr('Đa thiết bị', 'Multi-device')}
               </p>
               <p className="mt-1 text-sm text-[#6B7280] dark:text-slate-400">
-                Quản lý tối đa 3 CloudPhone / tài khoản
+                {tr('Quản lý tối đa 3 CloudPhone / tài khoản', 'Manage up to 3 CloudPhones per account')}
               </p>
             </div>
             <div>
@@ -224,43 +238,48 @@ export function LandingPage({
                 Root Manager
               </p>
               <p className="mt-1 text-sm text-[#6B7280] dark:text-slate-400">
-                Bật, tắt hoặc cấp quyền theo từng ứng dụng
+                {tr('Bật, tắt hoặc cấp quyền theo từng ứng dụng', 'Toggle globally or grant per app')}
               </p>
             </div>
             <div>
               <p className="font-display text-2xl font-semibold tabular-nums text-[#111827] dark:text-white">
-                CPU &amp; RAM riêng
+                {tr('CPU & RAM riêng', 'Isolated CPU & RAM')}
               </p>
               <p className="mt-1 text-sm text-[#6B7280] dark:text-slate-400">
-                Tài nguyên độc lập cho từng máy CloudPhone
+                {tr('Tài nguyên độc lập cho từng máy CloudPhone', 'Independent resources per device')}
               </p>
             </div>
           </div>
         </section>
 
-        {/* Features Asymmetric Bento Grid */}
         <section id="features" className="mx-auto max-w-6xl px-6 py-20">
           <div data-reveal className="max-w-2xl">
-            <p className="text-sm font-medium text-[#0A66FF]">Nền tảng toàn diện</p>
+            <p className="text-sm font-medium text-[#0A66FF]">{tr('Nền tảng toàn diện', 'Complete platform')}</p>
             <h2 className="mt-2 font-display text-3xl font-semibold tracking-tight text-[#111827] md:text-4xl dark:text-white">
-              Mọi công cụ cần thiết cho một chiếc điện thoại trên đám mây.
+              {tr(
+                'Mọi công cụ cần thiết cho một chiếc điện thoại trên đám mây.',
+                'Everything you need for a phone in the cloud.',
+              )}
             </h2>
           </div>
 
           <div className="mt-12 grid gap-6 lg:grid-cols-12">
-            {/* Large Streaming Card */}
             <div
               data-reveal
               className="moon-card moon-card-hover overflow-hidden rounded-[24px] lg:col-span-7 flex flex-col"
             >
               <div className="p-8">
-                <span className="text-xs font-medium text-[#6B7280] dark:text-slate-400">01 · Streaming &amp; Điều khiển</span>
+                <span className="text-xs font-medium text-[#6B7280] dark:text-slate-400">
+                  {tr('01 · Streaming & Điều khiển', '01 · Streaming & Control')}
+                </span>
                 <h3 className="mt-2 font-display text-2xl font-semibold tracking-tight text-[#111827] dark:text-white">
-                  Màn hình trực tiếp độ trễ thấp, phản hồi chính xác.
+                  {tr('Màn hình trực tiếp độ trễ thấp, phản hồi chính xác.', 'Low-latency live display with precise input.')}
                 </h3>
                 <p className="mt-3 text-[15px] leading-relaxed text-[#4B5563] dark:text-slate-300">
-                  Điều khiển điện thoại từ xa với đa chạm mượt mà, xoay màn hình dọc/ngang,
-                  cảm biến lắc và rung linh hoạt, phím điều hướng Android cùng chế độ bàn phím trực tiếp.
+                  {tr(
+                    'Điều khiển điện thoại từ xa với đa chạm mượt mà, xoay màn hình dọc/ngang, cảm biến lắc và rung linh hoạt, phím điều hướng Android cùng chế độ bàn phím trực tiếp.',
+                    'Control your remote phone with smooth multi-touch, portrait/landscape rotation, shake and vibrate sensors, Android navigation keys, and direct keyboard input.',
+                  )}
                 </p>
               </div>
               <div className="mt-auto px-8 pb-8">
@@ -272,7 +291,7 @@ export function LandingPage({
                   ) : (
                     <img
                       src={STREAM_IMG}
-                      alt="Điều khiển CloudPhone từ máy tính trên trình duyệt"
+                      alt={tr('Điều khiển CloudPhone từ máy tính trên trình duyệt', 'Controlling CloudPhone from browser')}
                       referrerPolicy="no-referrer"
                       onError={() => setStreamError(true)}
                       className="aspect-[16/9] w-full object-cover"
@@ -282,7 +301,6 @@ export function LandingPage({
               </div>
             </div>
 
-            {/* Right stacked column */}
             <div className="flex flex-col gap-6 lg:col-span-5">
               <div data-reveal className="moon-card moon-card-hover flex-1 rounded-[24px] p-8">
                 <FolderOpen className="h-5 w-5 text-[#0A66FF]" aria-hidden="true" />
@@ -290,32 +308,35 @@ export function LandingPage({
                   02 · File Manager &amp; APK
                 </span>
                 <h3 className="mt-1.5 font-display text-xl font-semibold text-[#111827] dark:text-white">
-                  Upload, Download và cài đặt APK nhanh chóng.
+                  {tr('Upload, Download và cài đặt APK nhanh chóng.', 'Fast upload, download, and APK install.')}
                 </h3>
                 <p className="mt-2.5 text-[15px] leading-relaxed text-[#4B5563] dark:text-slate-300">
-                  Duyệt thư mục trực quan <span className="font-mono text-[13px] text-[#111827] dark:text-white">0 / Download</span>,
-                  tải lên và tải xuống tệp dễ dàng. Tự động kiểm tra tính hợp lệ của gói APK trước khi cài đặt để bảo vệ thiết bị.
+                  {tr(
+                    'Duyệt thư mục trực quan 0 / Download, tải lên và tải xuống tệp dễ dàng. Tự động kiểm tra tính hợp lệ của gói APK trước khi cài đặt để bảo vệ thiết bị.',
+                    'Browse 0 / Download visually and transfer files effortlessly. APK packages are automatically validated before installation.',
+                  )}
                 </p>
               </div>
 
               <div data-reveal className="moon-card moon-card-hover flex-1 rounded-[24px] p-8">
                 <Terminal className="h-5 w-5 text-[#0A66FF]" aria-hidden="true" />
                 <span className="mt-4 block text-xs font-medium text-[#6B7280] dark:text-slate-400">
-                  03 · Root Manager &amp; Cảm biến
+                  {tr('03 · Root Manager & Cảm biến', '03 · Root Manager & Sensors')}
                 </span>
                 <h3 className="mt-1.5 font-display text-xl font-semibold text-[#111827] dark:text-white">
-                  Tùy chỉnh quyền Root và cảm biến theo nhu cầu.
+                  {tr('Tùy chỉnh quyền Root và cảm biến theo nhu cầu.', 'Configure root access and sensors flexibly.')}
                 </h3>
                 <p className="mt-2.5 text-[15px] leading-relaxed text-[#4B5563] dark:text-slate-300">
-                  Quản lý quyền Root bật, tắt hoặc cấp theo từng ứng dụng, kết hợp điều khiển xoay màn hình,
-                  gia tốc kế, lắc và rung tiện lợi ngay trong không gian làm việc.
+                  {tr(
+                    'Quản lý quyền Root bật, tắt hoặc cấp theo từng ứng dụng, kết hợp điều khiển xoay màn hình, gia tốc kế, lắc và rung tiện lợi ngay trong không gian làm việc.',
+                    'Enable, disable, or grant root access per app alongside screen rotation, accelerometer, shake, and vibration controls.',
+                  )}
                 </p>
               </div>
             </div>
           </div>
         </section>
 
-        {/* Experience & Dedicated Resources Section */}
         <section id="architecture" className="border-t border-black/[0.06] bg-white py-20 dark:border-white/[0.08] dark:bg-[#0F141F]">
           <div className="mx-auto grid max-w-6xl items-center gap-12 px-6 lg:grid-cols-12">
             <div data-reveal className="lg:col-span-6">
@@ -327,7 +348,7 @@ export function LandingPage({
                 ) : (
                   <img
                     src={ARCH_IMG}
-                    alt="Không gian quản lý đa CloudPhone trên Moon Studio"
+                    alt={tr('Không gian quản lý đa CloudPhone trên Moon Studio', 'Multi-CloudPhone management workspace')}
                     referrerPolicy="no-referrer"
                     onError={() => setArchError(true)}
                     className="aspect-[4/3] w-full object-cover"
@@ -337,13 +358,20 @@ export function LandingPage({
             </div>
 
             <div data-reveal className="lg:col-span-6">
-              <p className="text-sm font-medium text-[#0A66FF]">Tài nguyên riêng &amp; Quản lý tập trung</p>
+              <p className="text-sm font-medium text-[#0A66FF]">
+                {tr('Tài nguyên riêng & Quản lý tập trung', 'Dedicated resources & unified control')}
+              </p>
               <h2 className="mt-2 font-display text-3xl font-semibold tracking-tight text-[#111827] dark:text-white">
-                Truy cập CloudPhone mọi lúc, trên cả máy tính và điện thoại.
+                {tr(
+                  'Truy cập CloudPhone mọi lúc, trên cả máy tính và điện thoại.',
+                  'Access your CloudPhones anytime on desktop or mobile.',
+                )}
               </h2>
               <p className="mt-4 text-[15px] leading-relaxed text-[#4B5563] dark:text-slate-300">
-                Mỗi tài khoản Moon Studio có bảng điều khiển tập trung để tạo, khởi động, tạm dừng,
-                theo dõi hoạt động và quản lý toàn bộ thiết bị Android 15 CloudPhone ở bất kỳ đâu.
+                {tr(
+                  'Mỗi tài khoản Moon Studio có bảng điều khiển tập trung để tạo, khởi động, tạm dừng, theo dõi hoạt động và quản lý toàn bộ thiết bị Android 15 CloudPhone ở bất kỳ đâu.',
+                  'Every account gets a central dashboard to create, start, stop, monitor, and manage all Android 15 CloudPhones from anywhere.',
+                )}
               </p>
 
               <dl className="mt-8 space-y-5 border-t border-black/[0.06] pt-6 dark:border-white/[0.08]">
@@ -351,11 +379,13 @@ export function LandingPage({
                   <Cpu className="mt-0.5 h-5 w-5 shrink-0 text-[#111827] dark:text-white" aria-hidden="true" />
                   <div>
                     <dt className="text-sm font-semibold text-[#111827] dark:text-white">
-                      CPU, RAM và bộ nhớ độc lập
+                      {tr('CPU, RAM và bộ nhớ độc lập', 'Independent CPU, RAM & storage')}
                     </dt>
                     <dd className="mt-1 text-sm text-[#6B7280] dark:text-slate-400">
-                      Tùy chọn cấu hình phù hợp cho từng CloudPhone với dung lượng lưu trữ và tệp riêng biệt.
-                      Hỗ trợ Android 15 (AOSP) kiểu Google Pixel minh bạch.
+                      {tr(
+                        'Tùy chọn cấu hình phù hợp cho từng CloudPhone với dung lượng lưu trữ và tệp riêng biệt. Hỗ trợ Android 15 (AOSP) kiểu Google Pixel minh bạch.',
+                        'Customize specs per device with isolated storage and files powered by transparent Android 15 (AOSP).',
+                      )}
                     </dd>
                   </div>
                 </div>
@@ -363,11 +393,13 @@ export function LandingPage({
                   <Shield className="mt-0.5 h-5 w-5 shrink-0 text-[#111827] dark:text-white" aria-hidden="true" />
                   <div>
                     <dt className="text-sm font-semibold text-[#111827] dark:text-white">
-                      Thông báo tức thì &amp; hỗ trợ khách hàng
+                      {tr('Thông báo tức thì & hỗ trợ khách hàng', 'Instant alerts & customer support')}
                     </dt>
                     <dd className="mt-1 text-sm text-[#6B7280] dark:text-slate-400">
-                      Nhận thông báo khi tạo máy, thay đổi trạng thái hoặc cảnh báo kết nối mạng để bạn luôn
-                      chủ động kiểm soát thiết bị của mình.
+                      {tr(
+                        'Nhận thông báo khi tạo máy, thay đổi trạng thái hoặc cảnh báo kết nối mạng để bạn luôn chủ động kiểm soát thiết bị của mình.',
+                        'Receive real-time alerts for device lifecycle events and network health so you stay in control.',
+                      )}
                     </dd>
                   </div>
                 </div>
@@ -376,28 +408,30 @@ export function LandingPage({
           </div>
         </section>
 
-        {/* Security & Account Policy */}
         <section id="security" className="mx-auto max-w-6xl px-6 py-20">
           <div data-reveal className="grid gap-10 lg:grid-cols-3">
             <div className="border-t border-black/[0.1] pt-6 dark:border-white/[0.1]">
               <Lock className="h-5 w-5 text-[#111827] dark:text-white" aria-hidden="true" />
               <h3 className="mt-4 font-display text-lg font-semibold text-[#111827] dark:text-white">
-                Bảo vệ tài khoản nhiều lớp
+                {tr('Bảo vệ tài khoản nhiều lớp', 'Multi-layer account protection')}
               </h3>
               <p className="mt-2 text-sm leading-relaxed text-[#4B5563] dark:text-slate-300">
-                Mật khẩu được bảo vệ an toàn. Chỉ chấp nhận email
-                <span className="font-mono text-[12px] text-[#111827] dark:text-white"> @gmail.com</span> hoặc đăng
-                ký nhanh dưới dạng Tài khoản khách (lưu giữ 30 ngày nếu chưa liên kết Gmail).
+                {tr(
+                  'Mật khẩu được bảo vệ an toàn. Chỉ chấp nhận email @gmail.com hoặc đăng ký nhanh dưới dạng Tài khoản khách (lưu giữ 30 ngày nếu chưa liên kết Gmail).',
+                  'Passwords are securely hashed. Register with @gmail.com or start quickly as a Guest account (retained 30 days until linked).',
+                )}
               </p>
             </div>
             <div className="border-t border-black/[0.1] pt-6 dark:border-white/[0.1]">
               <Smartphone className="h-5 w-5 text-[#111827] dark:text-white" aria-hidden="true" />
               <h3 className="mt-4 font-display text-lg font-semibold text-[#111827] dark:text-white">
-                Cô lập dữ liệu từng CloudPhone
+                {tr('Cô lập dữ liệu từng CloudPhone', 'Strict device isolation')}
               </h3>
               <p className="mt-2 text-sm leading-relaxed text-[#4B5563] dark:text-slate-300">
-                Mỗi tài khoản chỉ truy cập được thiết bị, tệp lưu trữ và cài đặt thuộc quyền sở hữu
-                riêng của mình.
+                {tr(
+                  'Mỗi tài khoản chỉ truy cập được thiết bị, tệp lưu trữ và cài đặt thuộc quyền sở hữu riêng của mình.',
+                  'Each account can only access its own devices, storage files, and configuration.',
+                )}
               </p>
             </div>
             <div id="support" className="border-t border-black/[0.1] pt-6 dark:border-white/[0.1]">
@@ -406,9 +440,17 @@ export function LandingPage({
                 Support Ticket &amp; Email
               </h3>
               <p className="mt-2 text-sm leading-relaxed text-[#4B5563] dark:text-slate-300">
-                Gửi ticket trực tiếp sau khi đăng nhập hoặc liên hệ email{' '}
-                <span className="font-medium text-[#111827] dark:text-white">{supportEmail}</span>. Thời gian
-                phản hồi email dự kiến 7–30 ngày (một số trường hợp tối đa 3 tháng).
+                {lang === 'en' ? (
+                  <>
+                    Submit tickets directly after signing in or email{' '}
+                    <span className="font-medium text-[#111827] dark:text-white">{supportEmail}</span>. Estimated reply time: 7–30 days (up to 3 months in complex cases).
+                  </>
+                ) : (
+                  <>
+                    Gửi ticket trực tiếp sau khi đăng nhập hoặc liên hệ email{' '}
+                    <span className="font-medium text-[#111827] dark:text-white">{supportEmail}</span>. Thời gian phản hồi email dự kiến 7–30 ngày (một số trường hợp tối đa 3 tháng).
+                  </>
+                )}
               </p>
             </div>
           </div>
@@ -419,10 +461,13 @@ export function LandingPage({
           >
             <div>
               <h2 className="font-display text-2xl font-semibold tracking-tight md:text-3xl">
-                Sẵn sàng khởi tạo CloudPhone đầu tiên?
+                {tr('Sẵn sàng khởi tạo CloudPhone đầu tiên?', 'Ready to launch your first CloudPhone?')}
               </h2>
               <p className="mt-2 text-[15px] text-white/70">
-                Đăng ký trong chưa đầy một phút bằng Gmail hoặc tài khoản khách.
+                {tr(
+                  'Đăng ký trong chưa đầy một phút bằng Gmail hoặc tài khoản khách.',
+                  'Sign up in under a minute using Gmail or a guest account.',
+                )}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-3 shrink-0">
@@ -431,7 +476,7 @@ export function LandingPage({
                 onClick={onOpenRegister}
                 className="whitespace-nowrap shrink-0 rounded-full bg-white px-6 py-3 text-sm font-medium text-[#111827] transition-all hover:bg-[#F3F4F6] active:scale-[0.98]"
               >
-                Tạo tài khoản ngay
+                {tr('Tạo tài khoản ngay', 'Create account now')}
               </button>
               {!adminClaimed && (
                 <button
@@ -439,7 +484,7 @@ export function LandingPage({
                   onClick={onOpenAdminClaim}
                   className="whitespace-nowrap shrink-0 rounded-full border border-white/25 px-5 py-3 text-sm font-medium text-white transition-all hover:bg-white/10"
                 >
-                  Thiết lập Admin
+                  {tr('Thiết lập Admin', 'Set up Admin')}
                 </button>
               )}
             </div>
@@ -455,13 +500,13 @@ export function LandingPage({
           </div>
           <div className="flex flex-wrap items-center gap-4 text-xs">
             <button type="button" onClick={onOpenDocs} className="hover:text-[#111827] dark:hover:text-white">
-              Tài liệu
+              {tr('Tài liệu', 'Docs')}
             </button>
             <button type="button" onClick={onOpenTerms} className="hover:text-[#111827] dark:hover:text-white">
-              Điều khoản
+              {tr('Điều khoản', 'Terms')}
             </button>
             <span aria-hidden="true">·</span>
-            <span>Hỗ trợ: {supportEmail}</span>
+            <span>{tr('Hỗ trợ', 'Support')}: {supportEmail}</span>
             <span aria-hidden="true">·</span>
             <span>© {new Date().getFullYear()} Moon Studio</span>
           </div>

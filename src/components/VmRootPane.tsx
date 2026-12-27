@@ -3,6 +3,7 @@ import { AlertTriangle, Plus, Shield, ShieldAlert, ShieldOff } from 'lucide-reac
 import type { RootMode, VmInstance } from '../shared/types';
 import { isValidPackageName } from '../shared/validation';
 import { apiRequest } from '../lib/api';
+import { localizeServerText, useLanguage } from '../lib/i18n';
 
 interface VmRootPaneProps {
   vm: VmInstance;
@@ -10,6 +11,7 @@ interface VmRootPaneProps {
 }
 
 export function VmRootPane({ vm, onVmUpdated }: VmRootPaneProps) {
+  const { isEn, tr } = useLanguage();
   const [pkgInput, setPkgInput] = useState('');
   const [labelInput, setLabelInput] = useState('');
   const [busy, setBusy] = useState(false);
@@ -26,9 +28,18 @@ export function VmRootPane({ vm, onVmUpdated }: VmRootPaneProps) {
         body: JSON.stringify({ mode }),
       });
       onVmUpdated(res.vm);
-      setInfo('Đã lưu chính sách Root vào cấu hình máy ảo.');
+      setInfo(
+        tr(
+          'Đã lưu chính sách Root vào cấu hình máy ảo.',
+          'Root policy saved to VM configuration.',
+        ),
+      );
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Không thể đổi chế độ Root.');
+      setError(
+        err instanceof Error
+          ? err.message
+          : tr('Không thể đổi chế độ Root.', 'Unable to change Root mode.'),
+      );
     } finally {
       setBusy(false);
     }
@@ -44,7 +55,11 @@ export function VmRootPane({ vm, onVmUpdated }: VmRootPaneProps) {
       });
       onVmUpdated(res.vm);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Không thể cập nhật quyền ứng dụng.');
+      setError(
+        err instanceof Error
+          ? err.message
+          : tr('Không thể cập nhật quyền ứng dụng.', 'Unable to update app permission.'),
+      );
     } finally {
       setBusy(false);
     }
@@ -54,7 +69,12 @@ export function VmRootPane({ vm, onVmUpdated }: VmRootPaneProps) {
     e.preventDefault();
     setError(null);
     if (!isValidPackageName(pkgInput)) {
-      setError('Tên gói không hợp lệ (ví dụ: com.example.tool).');
+      setError(
+        tr(
+          'Tên gói không hợp lệ (ví dụ: com.example.tool).',
+          'Invalid package name (example: com.example.tool).',
+        ),
+      );
       return;
     }
     await toggleAppGrant(pkgInput.trim(), labelInput.trim() || pkgInput.trim(), true);
@@ -66,19 +86,28 @@ export function VmRootPane({ vm, onVmUpdated }: VmRootPaneProps) {
     {
       id: 'on',
       title: 'Root ON',
-      desc: 'Cho phép sử dụng quyền Root trên máy Android theo cơ chế của image.',
+      desc: tr(
+        'Cho phép sử dụng quyền Root trên máy Android theo cơ chế của image.',
+        'Allow Root privileges on the Android device as supported by the image.',
+      ),
       icon: ShieldAlert,
     },
     {
       id: 'off',
       title: 'Root OFF',
-      desc: 'Tắt quyền Root, hạn chế ứng dụng truy cập quyền quản trị hệ thống.',
+      desc: tr(
+        'Tắt quyền Root, hạn chế ứng dụng truy cập quyền quản trị hệ thống.',
+        'Disable Root privileges and prevent apps from requesting elevated access.',
+      ),
       icon: ShieldOff,
     },
     {
       id: 'per_app',
-      title: 'Root theo ứng dụng',
-      desc: 'Chỉ cấp quyền Root cho những package bạn chủ động phê duyệt.',
+      title: tr('Root theo ứng dụng', 'Per-app Root'),
+      desc: tr(
+        'Chỉ cấp quyền Root cho những package bạn chủ động phê duyệt.',
+        'Grant Root privileges only to package names you explicitly approve.',
+      ),
       icon: Shield,
     },
   ];
@@ -89,11 +118,17 @@ export function VmRootPane({ vm, onVmUpdated }: VmRootPaneProps) {
         <div className="flex items-start gap-3 rounded-[20px] bg-[#FFFBEB] px-5 py-4 text-sm text-[#92400E]">
           <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
           <div>
-            <p className="font-semibold">Thông báo tương thích image</p>
+            <p className="font-semibold">
+              {tr('Thông báo tương thích image', 'Image compatibility notice')}
+            </p>
             <p className="mt-1 text-xs leading-relaxed">
-              {vm.rootPolicy.supportNote} Đề xuất sử dụng image{' '}
-              <span className="font-mono">AOSP Android 15 userdebug</span> hoặc cấu hình Magisk hợp
-              lệ trên máy chủ vật lý để thực thi quyền Root thật.
+              {localizeServerText(vm.rootPolicy.supportNote, isEn)}{' '}
+              {tr('Đề xuất sử dụng image ', 'We recommend using an ')}
+              <span className="font-mono">AOSP Android 15 userdebug</span>
+              {tr(
+                ' hoặc cấu hình Magisk hợp lệ trên máy chủ vật lý để thực thi quyền Root thật.',
+                ' image or valid Magisk setup on the host server to enforce real Root access.',
+              )}
             </p>
           </div>
         </div>
@@ -136,7 +171,7 @@ export function VmRootPane({ vm, onVmUpdated }: VmRootPaneProps) {
                   active ? 'text-[#0A66FF]' : 'text-[#9CA3AF]'
                 }`}
               >
-                {active ? 'Đang chọn' : 'Chọn chế độ'}
+                {active ? tr('Đang chọn', 'Selected') : tr('Chọn chế độ', 'Select mode')}
               </span>
             </button>
           );
@@ -148,10 +183,13 @@ export function VmRootPane({ vm, onVmUpdated }: VmRootPaneProps) {
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h3 className="font-display text-base font-semibold text-[#111827] dark:text-white">
-              Danh sách ứng dụng cấp quyền Root
+              {tr('Danh sách ứng dụng cấp quyền Root', 'Approved Root applications')}
             </h3>
             <p className="mt-0.5 text-xs text-[#6B7280] dark:text-slate-400">
-              Quản lý cấp và thu hồi quyền Root cho từng ứng dụng.
+              {tr(
+                'Quản lý cấp và thu hồi quyền Root cho từng ứng dụng.',
+                'Grant or revoke Root permissions for individual apps.',
+              )}
             </p>
           </div>
         </div>
@@ -161,14 +199,14 @@ export function VmRootPane({ vm, onVmUpdated }: VmRootPaneProps) {
             type="text"
             value={pkgInput}
             onChange={(e) => setPkgInput(e.target.value)}
-            placeholder="Tên gói (vd: com.example.app)"
+            placeholder={tr('Tên gói (vd: com.example.app)', 'Package name (e.g., com.example.app)')}
             className="flex-1 rounded-xl border border-black/[0.12] bg-[#FAFAFB] px-3.5 py-2 text-sm font-mono dark:border-white/10 dark:bg-white/[0.04] dark:text-white"
           />
           <input
             type="text"
             value={labelInput}
             onChange={(e) => setLabelInput(e.target.value)}
-            placeholder="Tên hiển thị ứng dụng"
+            placeholder={tr('Tên hiển thị ứng dụng', 'App display label')}
             className="sm:w-48 rounded-xl border border-black/[0.12] bg-[#FAFAFB] px-3.5 py-2 text-sm dark:border-white/10 dark:bg-white/[0.04] dark:text-white"
           />
           <button
@@ -177,7 +215,7 @@ export function VmRootPane({ vm, onVmUpdated }: VmRootPaneProps) {
             className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-[#111827] px-5 py-2 text-xs font-medium text-white hover:bg-[#1F2937] dark:bg-[#0A66FF]"
           >
             <Plus className="h-3.5 w-3.5" />
-            <span>Cấp Root</span>
+            <span>{tr('Cấp Root', 'Grant Root')}</span>
           </button>
         </form>
 
@@ -198,7 +236,9 @@ export function VmRootPane({ vm, onVmUpdated }: VmRootPaneProps) {
                     : 'bg-[#F3F4F6] text-[#4B5563] hover:bg-[#E5E7EB]'
                 }`}
               >
-                {app.allowed ? 'Đã cấp (Thu hồi)' : 'Chưa cấp (Cấp quyền)'}
+                {app.allowed
+                  ? tr('Đã cấp (Thu hồi)', 'Granted (Revoke)')
+                  : tr('Chưa cấp (Cấp quyền)', 'Denied (Grant)')}
               </button>
             </div>
           ))}
@@ -208,14 +248,14 @@ export function VmRootPane({ vm, onVmUpdated }: VmRootPaneProps) {
       {/* History */}
       <div className="moon-card rounded-[24px] p-6">
         <h3 className="font-display text-base font-semibold text-[#111827] dark:text-white">
-          Lịch sử thay đổi quyền Root
+          {tr('Lịch sử thay đổi quyền Root', 'Root policy history')}
         </h3>
         <div className="mt-4 divide-y divide-black/[0.05] dark:divide-white/[0.08] text-sm">
           {vm.rootPolicy.history.slice(0, 15).map((h) => (
             <div key={h.id} className="flex flex-col gap-1 py-2.5 sm:flex-row sm:items-center sm:justify-between">
-              <span className="text-[#111827] dark:text-slate-100">{h.detail}</span>
+              <span className="text-[#111827] dark:text-slate-100">{localizeServerText(h.detail, isEn)}</span>
               <span className="font-mono text-xs text-[#6B7280] dark:text-slate-400 tabular-nums">
-                @{h.actor} · {new Date(h.timestamp).toLocaleString('vi-VN')}
+                @{h.actor} · {new Date(h.timestamp).toLocaleString(isEn ? 'en-US' : 'vi-VN')}
               </span>
             </div>
           ))}

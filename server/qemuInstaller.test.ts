@@ -11,6 +11,7 @@ import {
   createInitialSetupSteps,
   isSafeDownloadUrl,
   qemuInstaller,
+  resolveDefaultStaticQemuSource,
   sanitizeSetupStateForRole,
   verifySha256IfProvided,
 } from './qemuInstaller.js';
@@ -161,4 +162,22 @@ test('sanitizeSetupStateForRole redacts paths, env vars, and commands for regula
   assert.equal(adminView.runtimeDir, '/app/data/runtime');
   assert.equal(adminView.recommendedCommand, raw.recommendedCommand);
   assert.equal(adminView.logs.length, 1);
+});
+
+test('resolveDefaultStaticQemuSource returns verified HTTPS assets with SHA-256 for Linux x64/arm64', () => {
+  const x64 = resolveDefaultStaticQemuSource('linux', 'x64');
+  assert.ok(x64 && x64.length >= 2);
+  for (const asset of x64) {
+    assert.equal(isSafeDownloadUrl(asset.url), true);
+    assert.match(asset.sha256, /^[a-f0-9]{64}$/);
+  }
+
+  const arm64 = resolveDefaultStaticQemuSource('linux', 'arm64');
+  assert.ok(arm64 && arm64.length >= 2);
+  for (const asset of arm64) {
+    assert.equal(isSafeDownloadUrl(asset.url), true);
+    assert.match(asset.sha256, /^[a-f0-9]{64}$/);
+  }
+
+  assert.equal(resolveDefaultStaticQemuSource('win32', 'x64'), null);
 });

@@ -16,6 +16,7 @@ import type {
   VmInstance,
 } from '../shared/types';
 import { apiRequest } from '../lib/api';
+import { useLanguage } from '../lib/i18n';
 
 interface NetworkWarningModalProps {
   warning: ProxyWarningPayload;
@@ -51,6 +52,8 @@ export function NetworkWarningModal({
   onOpenNetworkTab,
   onKeptCurrent,
 }: NetworkWarningModalProps) {
+  const { isEn, tr } = useLanguage();
+  const dateLocale = isEn ? 'en-US' : 'vi-VN';
   const [phase, setPhase] = useState<'prompt' | 'scanning' | 'select' | 'confirm' | 'verifying' | 'done'>('prompt');
   const [candidates, setCandidates] = useState<PublicProxyIp[]>([]);
   const [selected, setSelected] = useState<PublicProxyIp | null>(null);
@@ -78,7 +81,11 @@ export function NetworkWarningModal({
       setProviderError(res.providerError);
       setPhase('select');
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Không thể kiểm tra danh sách IP Proxy.');
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : tr('Không thể kiểm tra danh sách IP Proxy.', 'Unable to check the proxy IP list.'),
+      );
       setPhase('select');
     }
   };
@@ -92,7 +99,10 @@ export function NetworkWarningModal({
         {
           method: 'POST',
           body: JSON.stringify({
-            note: `Người dùng chọn giữ nguyên IP ${warning.currentIp} từ cảnh báo ${warning.errorCode}.`,
+            note: tr(
+              `Người dùng chọn giữ nguyên IP ${warning.currentIp} từ cảnh báo ${warning.errorCode}.`,
+              `User chose to keep IP ${warning.currentIp} from warning ${warning.errorCode}.`,
+            ),
           }),
         },
       );
@@ -100,7 +110,9 @@ export function NetworkWarningModal({
       onKeptCurrent?.();
       onClose();
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Không thể lưu lựa chọn.');
+      setActionError(
+        err instanceof Error ? err.message : tr('Không thể lưu lựa chọn.', 'Unable to save selection.'),
+      );
     } finally {
       setBusyKeep(false);
     }
@@ -120,7 +132,10 @@ export function NetworkWarningModal({
         body: JSON.stringify({
           candidateId: selected.id,
           confirmed: true,
-          reason: `Đổi IP sau cảnh báo ${warning.errorCode} (${warning.status})`,
+          reason: tr(
+            `Đổi IP sau cảnh báo ${warning.errorCode} (${warning.status})`,
+            `Switched IP after warning ${warning.errorCode} (${warning.status})`,
+          ),
         }),
       });
       onVmUpdated(res.vm);
@@ -131,7 +146,9 @@ export function NetworkWarningModal({
       setPhase('done');
     } catch (err) {
       setActionError(
-        err instanceof Error ? err.message : 'Không thể xác minh kết nối outbound qua IP mới.',
+        err instanceof Error
+          ? err.message
+          : tr('Không thể xác minh kết nối outbound qua IP mới.', 'Unable to verify outbound connectivity via the new IP.'),
       );
       setPhase('select');
     }
@@ -147,7 +164,7 @@ export function NetworkWarningModal({
       <div className="moon-card relative max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-[28px] p-6 shadow-2xl sm:p-7">
         <button
           type="button"
-          aria-label="Đóng thông báo"
+          aria-label={tr('Đóng thông báo', 'Close dialog')}
           onClick={onClose}
           className="absolute top-4 right-4 rounded-full p-2 text-[#6B7280] hover:bg-black/5 dark:text-slate-400 dark:hover:bg-white/10"
         >
@@ -169,8 +186,10 @@ export function NetworkWarningModal({
                   Moon Studio — Network Warning
                 </h2>
                 <p className="mt-1 text-sm text-[#4B5563] dark:text-slate-300">
-                  Xin chào! IP Proxy mà CloudPhone của bạn đang sử dụng hiện không thể kết nối hoặc
-                  đã ngừng hoạt động.
+                  {tr(
+                    'Xin chào! IP Proxy mà CloudPhone của bạn đang sử dụng hiện không thể kết nối hoặc đã ngừng hoạt động.',
+                    'The proxy IP currently assigned to your CloudPhone cannot connect or has gone offline.',
+                  )}
                 </p>
               </div>
             </div>
@@ -189,13 +208,13 @@ export function NetworkWarningModal({
                 </dd>
               </div>
               <div>
-                <dt className="text-xs text-[#6B7280] dark:text-slate-400">IP hiện tại</dt>
+                <dt className="text-xs text-[#6B7280] dark:text-slate-400">{tr('IP hiện tại', 'Current IP')}</dt>
                 <dd className="mt-0.5 font-mono text-[#111827] dark:text-slate-200">
                   {warning.currentIp}
                 </dd>
               </div>
               <div>
-                <dt className="text-xs text-[#6B7280] dark:text-slate-400">Trạng thái</dt>
+                <dt className="text-xs text-[#6B7280] dark:text-slate-400">{tr('Trạng thái', 'Status')}</dt>
                 <dd className="mt-0.5 font-semibold text-[#B91C1C] dark:text-red-400">
                   {warning.status}
                 </dd>
@@ -211,14 +230,15 @@ export function NetworkWarningModal({
             <div className="flex items-start gap-2 rounded-xl bg-[#FFFBEB] px-3.5 py-2.5 text-xs text-[#92400E] dark:bg-amber-950/40 dark:text-amber-200">
               <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
               <span>
-                Moon Studio không tự động đổi IP hoặc chuyển về IP máy chủ khi chưa có sự đồng ý
-                của bạn. CloudPhone có thể không truy cập được Internet cho đến khi kết nối được
-                khôi phục.
+                {tr(
+                  'Moon Studio không tự động đổi IP hoặc chuyển về IP máy chủ khi chưa có sự đồng ý của bạn. CloudPhone có thể không truy cập được Internet cho đến khi kết nối được khôi phục.',
+                  'Moon Studio never switches IPs or falls back to the host IP without your consent. CloudPhone may not have internet access until connectivity is restored.',
+                )}
               </span>
             </div>
 
             <p className="text-sm font-medium text-[#111827] dark:text-white">
-              Bạn có muốn đổi sang một IP Proxy khác không?
+              {tr('Bạn có muốn đổi sang một IP Proxy khác không?', 'Would you like to switch to another proxy IP?')}
             </p>
 
             {actionError && (
@@ -234,7 +254,7 @@ export function NetworkWarningModal({
                 onClick={() => void handleKeepCurrent()}
                 className="inline-flex items-center justify-center rounded-full border border-black/[0.12] bg-white px-5 py-2.5 text-xs font-medium text-[#111827] hover:bg-[#F3F4F6] disabled:opacity-50 dark:border-white/15 dark:bg-white/10 dark:text-white dark:hover:bg-white/15"
               >
-                {busyKeep ? 'Đang lưu...' : 'Giữ nguyên IP hiện tại'}
+                {busyKeep ? tr('Đang lưu...', 'Saving...') : tr('Giữ nguyên IP hiện tại', 'Keep current IP')}
               </button>
               <button
                 type="button"
@@ -242,7 +262,7 @@ export function NetworkWarningModal({
                 className="inline-flex items-center justify-center gap-1.5 rounded-full bg-[#0A66FF] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#0052D6]"
               >
                 <Globe className="h-4 w-4" />
-                <span>Đổi IP ngay</span>
+                <span>{tr('Đổi IP ngay', 'Switch IP now')}</span>
               </button>
             </div>
           </div>
@@ -256,11 +276,13 @@ export function NetworkWarningModal({
               id="moon-net-warn-title"
               className="mt-4 font-display text-lg font-semibold text-[#111827] dark:text-white"
             >
-              Đang kiểm tra IP khả dụng từ Proxy Provider...
+              {tr('Đang kiểm tra IP khả dụng từ Proxy Provider...', 'Scanning available IPs from Proxy Provider...')}
             </h2>
             <p className="mt-1.5 max-w-md text-xs text-[#6B7280] dark:text-slate-400">
-              Hệ thống đang xác minh giao thức tương thích, kết nối TCP, xác thực, độ trễ và loại bỏ
-              các IP không hoạt động.
+              {tr(
+                'Hệ thống đang xác minh giao thức tương thích, kết nối TCP, xác thực, độ trễ và loại bỏ các IP không hoạt động.',
+                'Verifying compatible protocols, TCP reachability, authentication, and latency while filtering out unreachable IPs.',
+              )}
             </p>
           </div>
         )}
@@ -274,10 +296,13 @@ export function NetworkWarningModal({
                   id="moon-net-warn-title"
                   className="font-display text-lg font-semibold text-[#111827] dark:text-white"
                 >
-                  Chọn IP Proxy thay thế cho {warning.vmDisplayId}
+                  {tr(
+                    `Chọn IP Proxy thay thế cho ${warning.vmDisplayId}`,
+                    `Choose a replacement proxy IP for ${warning.vmDisplayId}`,
+                  )}
                 </h2>
                 <p className="mt-0.5 text-xs text-[#6B7280] dark:text-slate-400">
-                  Chỉ cho phép chọn các IP đã được kiểm tra và tương thích.
+                  {tr('Chỉ cho phép chọn các IP đã được kiểm tra và tương thích.', 'Only verified, compatible IPs can be selected.')}
                 </p>
               </div>
               <button
@@ -286,7 +311,7 @@ export function NetworkWarningModal({
                 className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#F3F4F6] px-3 py-1.5 text-xs font-medium text-[#111827] hover:bg-[#E5E7EB] dark:bg-white/10 dark:text-white dark:hover:bg-white/15"
               >
                 <RefreshCw className="h-3.5 w-3.5" />
-                <span>Quét lại</span>
+                <span>{tr('Quét lại', 'Rescan')}</span>
               </button>
             </div>
 
@@ -308,8 +333,10 @@ export function NetworkWarningModal({
                   {emptyMessage}
                 </p>
                 <p className="mt-1.5 text-xs text-[#6B7280] dark:text-slate-400">
-                  Bạn có thể cấu hình proxy thủ công trong mục Mạng &amp; Proxy hoặc giữ nguyên IP
-                  hiện tại.
+                  {tr(
+                    'Bạn có thể cấu hình proxy thủ công trong mục Mạng & Proxy hoặc giữ nguyên IP hiện tại.',
+                    'You can configure a proxy manually in Network & Proxy or keep your current IP.',
+                  )}
                 </p>
                 {onOpenNetworkTab && (
                   <button
@@ -320,7 +347,7 @@ export function NetworkWarningModal({
                     }}
                     className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-[#111827] px-4 py-2 text-xs font-medium text-white hover:bg-[#1F2937] dark:bg-[#0A66FF]"
                   >
-                    <span>Mở Network Settings</span>
+                    <span>{tr('Mở Network Settings', 'Open Network Settings')}</span>
                   </button>
                 )}
               </div>
@@ -356,29 +383,29 @@ export function NetworkWarningModal({
                       </div>
                       <dl className="mt-2.5 grid grid-cols-2 gap-x-2 gap-y-1.5 text-[11px] text-[#6B7280] dark:text-slate-400">
                         <div>
-                          <dt>Quốc gia</dt>
+                          <dt>{tr('Quốc gia', 'Country')}</dt>
                           <dd className="font-medium text-[#111827] dark:text-slate-200">{item.country}</dd>
                         </div>
                         <div>
-                          <dt>Giao thức</dt>
+                          <dt>{tr('Giao thức', 'Protocol')}</dt>
                           <dd className="font-mono uppercase text-[#111827] dark:text-slate-200">{item.protocol}</dd>
                         </div>
                         <div>
-                          <dt>Độ trễ</dt>
+                          <dt>{tr('Độ trễ', 'Latency')}</dt>
                           <dd className="font-mono tabular-nums text-[#111827] dark:text-slate-200">
                             {item.latencyMs !== null ? `${item.latencyMs} ms` : '—'}
                           </dd>
                         </div>
                         <div>
-                          <dt>Nhà cung cấp</dt>
+                          <dt>{tr('Nhà cung cấp', 'Provider')}</dt>
                           <dd className="truncate text-[#111827] dark:text-slate-200">{item.provider}</dd>
                         </div>
                         <div className="col-span-2">
-                          <dt>Kiểm tra gần nhất</dt>
+                          <dt>{tr('Kiểm tra gần nhất', 'Last checked')}</dt>
                           <dd className="tabular-nums text-[#374151] dark:text-slate-300">
                             {item.lastCheckedAt
-                              ? new Date(item.lastCheckedAt).toLocaleString('vi-VN')
-                              : 'Chưa kiểm tra'}
+                              ? new Date(item.lastCheckedAt).toLocaleString(dateLocale)
+                              : tr('Chưa kiểm tra', 'Not checked')}
                           </dd>
                         </div>
                       </dl>
@@ -394,7 +421,7 @@ export function NetworkWarningModal({
                 onClick={() => setPhase('prompt')}
                 className="rounded-full px-4 py-2 text-xs font-medium text-[#4B5563] hover:bg-black/5 dark:text-slate-300 dark:hover:bg-white/10"
               >
-                Quay lại
+                {tr('Quay lại', 'Back')}
               </button>
               <div className="flex gap-2">
                 <button
@@ -402,7 +429,7 @@ export function NetworkWarningModal({
                   onClick={() => void handleKeepCurrent()}
                   className="rounded-full border border-black/[0.12] px-4 py-2 text-xs font-medium text-[#111827] hover:bg-[#F3F4F6] dark:border-white/15 dark:text-white dark:hover:bg-white/10"
                 >
-                  Giữ nguyên IP hiện tại
+                  {tr('Giữ nguyên IP hiện tại', 'Keep current IP')}
                 </button>
                 <button
                   type="button"
@@ -410,7 +437,7 @@ export function NetworkWarningModal({
                   onClick={() => setPhase('confirm')}
                   className="rounded-full bg-[#0A66FF] px-5 py-2 text-xs font-semibold text-white hover:bg-[#0052D6] disabled:opacity-40"
                 >
-                  Tiếp tục xác nhận
+                  {tr('Tiếp tục xác nhận', 'Continue to confirm')}
                 </button>
               </div>
             </div>
@@ -424,25 +451,38 @@ export function NetworkWarningModal({
               id="moon-net-warn-title"
               className="font-display text-lg font-semibold text-[#111827] dark:text-white"
             >
-              Xác nhận đổi IP Proxy
+              {tr('Xác nhận đổi IP Proxy', 'Confirm Proxy IP Switch')}
             </h2>
             <p className="text-sm text-[#4B5563] dark:text-slate-300">
-              Bạn xác nhận cập nhật cấu hình mạng của CloudPhone{' '}
-              <strong className="font-semibold text-[#111827] dark:text-white">
-                {warning.vmName} ({warning.vmDisplayId})
-              </strong>{' '}
-              từ IP cũ sang IP mới? Hệ thống sẽ kiểm tra lại IP outbound thực tế trước khi báo thành
-              công.
+              {isEn ? (
+                <>
+                  Update network settings for CloudPhone{' '}
+                  <strong className="font-semibold text-[#111827] dark:text-white">
+                    {warning.vmName} ({warning.vmDisplayId})
+                  </strong>{' '}
+                  from the old IP to the new IP? Outbound connectivity will be verified before
+                  reporting success.
+                </>
+              ) : (
+                <>
+                  Bạn xác nhận cập nhật cấu hình mạng của CloudPhone{' '}
+                  <strong className="font-semibold text-[#111827] dark:text-white">
+                    {warning.vmName} ({warning.vmDisplayId})
+                  </strong>{' '}
+                  từ IP cũ sang IP mới? Hệ thống sẽ kiểm tra lại IP outbound thực tế trước khi báo thành
+                  công.
+                </>
+              )}
             </p>
             <div className="grid gap-3 rounded-2xl bg-[#F8FAFC] p-4 text-xs sm:grid-cols-2 dark:bg-white/[0.04]">
               <div>
-                <p className="text-[#6B7280] dark:text-slate-400">IP cũ</p>
+                <p className="text-[#6B7280] dark:text-slate-400">{tr('IP cũ', 'Old IP')}</p>
                 <p className="mt-1 font-mono text-sm font-medium text-[#B91C1C] dark:text-red-400">
                   {warning.currentIp}
                 </p>
               </div>
               <div>
-                <p className="text-[#6B7280] dark:text-slate-400">IP mới</p>
+                <p className="text-[#6B7280] dark:text-slate-400">{tr('IP mới', 'New IP')}</p>
                 <p className="mt-1 font-mono text-sm font-semibold text-[#15803D] dark:text-emerald-400">
                   {selected.ip}:{selected.port} ({selected.protocol.toUpperCase()})
                 </p>
@@ -454,7 +494,7 @@ export function NetworkWarningModal({
                 onClick={() => setPhase('select')}
                 className="rounded-full border border-black/[0.12] px-4 py-2 text-xs font-medium text-[#111827] hover:bg-[#F3F4F6] dark:border-white/15 dark:text-white dark:hover:bg-white/10"
               >
-                Hủy / Chọn lại
+                {tr('Hủy / Chọn lại', 'Cancel / Choose again')}
               </button>
               <button
                 type="button"
@@ -462,7 +502,7 @@ export function NetworkWarningModal({
                 className="inline-flex items-center gap-1.5 rounded-full bg-[#0A66FF] px-5 py-2 text-xs font-semibold text-white hover:bg-[#0052D6]"
               >
                 <ShieldCheck className="h-4 w-4" />
-                <span>Xác nhận &amp; Áp dụng</span>
+                <span>{tr('Xác nhận & Áp dụng', 'Confirm & Apply')}</span>
               </button>
             </div>
           </div>
@@ -476,10 +516,10 @@ export function NetworkWarningModal({
               id="moon-net-warn-title"
               className="mt-4 font-display text-lg font-semibold text-[#111827] dark:text-white"
             >
-              Đang cập nhật &amp; xác minh IP outbound thực tế...
+              {tr('Đang cập nhật & xác minh IP outbound thực tế...', 'Updating & verifying live outbound IP...')}
             </h2>
             <p className="mt-1.5 text-xs text-[#6B7280] dark:text-slate-400">
-              Chỉ thông báo thành công khi xác minh outbound hoàn tất.
+              {tr('Chỉ thông báo thành công khi xác minh outbound hoàn tất.', 'Success is only shown after outbound verification completes.')}
             </p>
           </div>
         )}
@@ -494,21 +534,33 @@ export function NetworkWarningModal({
               id="moon-net-warn-title"
               className="font-display text-xl font-semibold text-[#111827] dark:text-white"
             >
-              Đổi IP Proxy thành công
+              {tr('Đổi IP Proxy thành công', 'Proxy IP Switched')}
             </h2>
             <p className="text-sm text-[#4B5563] dark:text-slate-300">
-              Đã cập nhật <span className="font-mono font-semibold">{switchResult.newIp}</span> cho{' '}
-              <span className="font-mono font-semibold">{warning.vmDisplayId}</span>.
-              {switchResult.outboundIp
-                ? ` IP outbound đã xác minh: ${switchResult.outboundIp}.`
-                : ''}
+              {isEn ? (
+                <>
+                  Updated <span className="font-mono font-semibold">{switchResult.newIp}</span> for{' '}
+                  <span className="font-mono font-semibold">{warning.vmDisplayId}</span>.
+                  {switchResult.outboundIp
+                    ? ` Verified outbound IP: ${switchResult.outboundIp}.`
+                    : ''}
+                </>
+              ) : (
+                <>
+                  Đã cập nhật <span className="font-mono font-semibold">{switchResult.newIp}</span> cho{' '}
+                  <span className="font-mono font-semibold">{warning.vmDisplayId}</span>.
+                  {switchResult.outboundIp
+                    ? ` IP outbound đã xác minh: ${switchResult.outboundIp}.`
+                    : ''}
+                </>
+              )}
             </p>
             <button
               type="button"
               onClick={onClose}
               className="mt-2 inline-flex rounded-full bg-[#0A66FF] px-6 py-2.5 text-xs font-semibold text-white hover:bg-[#0052D6]"
             >
-              Đóng
+              {tr('Đóng', 'Close')}
             </button>
           </div>
         )}

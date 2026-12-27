@@ -25,6 +25,7 @@ import {
   type StreamInputPayload,
   VmStreamPane,
 } from './VmStreamPane';
+import { useLanguage } from '../lib/i18n';
 
 export type WorkspaceTab = 'stream' | 'files' | 'network' | 'root' | 'console';
 
@@ -69,6 +70,7 @@ export function VmWorkspace({
   onRestartVm,
   onBack,
 }: VmWorkspaceProps) {
+  const { tr } = useLanguage();
   const [tab, setTab] = useState<WorkspaceTab>(initialTab || 'stream');
 
   useEffect(() => {
@@ -76,11 +78,11 @@ export function VmWorkspace({
   }, [initialTab, vm.id]);
 
   const tabs: { id: WorkspaceTab; label: string; icon: typeof Smartphone }[] = [
-    { id: 'stream', label: 'Màn hình', icon: Smartphone },
-    { id: 'files', label: 'File & APK', icon: FolderOpen },
-    { id: 'network', label: 'Mạng & Proxy', icon: Globe },
-    { id: 'root', label: 'Quyền Root', icon: Shield },
-    { id: 'console', label: 'Console & Logs', icon: Terminal },
+    { id: 'stream', label: tr('Màn hình', 'Display'), icon: Smartphone },
+    { id: 'files', label: tr('File & APK', 'Files & APK'), icon: FolderOpen },
+    { id: 'network', label: tr('Mạng & Proxy', 'Network & Proxy'), icon: Globe },
+    { id: 'root', label: tr('Quyền Root', 'Root Access'), icon: Shield },
+    { id: 'console', label: tr('Console & Logs', 'Console & Logs'), icon: Terminal },
   ];
 
   return (
@@ -91,7 +93,7 @@ export function VmWorkspace({
           <button
             type="button"
             onClick={onBack}
-            aria-label="Quay lại Dashboard"
+            aria-label={tr('Quay lại Dashboard', 'Back to Dashboard')}
             className="mt-1 rounded-full bg-white p-2 text-[#111827] shadow-[0_1px_3px_rgba(17,24,39,0.08)] hover:bg-[#F3F4F6] dark:bg-white/10 dark:text-white dark:hover:bg-white/15"
           >
             <ArrowLeft className="h-4 w-4" />
@@ -132,7 +134,7 @@ export function VmWorkspace({
               className="inline-flex items-center gap-1.5 rounded-full bg-[#DC2626] px-4 py-2 text-xs font-medium text-white hover:bg-[#B91C1C]"
             >
               <Square className="h-3.5 w-3.5" />
-              <span>Tắt máy</span>
+              <span>{tr('Tắt máy', 'Stop')}</span>
             </button>
           )}
           <button
@@ -141,7 +143,7 @@ export function VmWorkspace({
             className="inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-2 text-xs font-medium text-[#111827] shadow-[0_1px_3px_rgba(17,24,39,0.08)] hover:bg-[#F3F4F6] dark:bg-white/10 dark:text-white dark:hover:bg-white/15"
           >
             <RotateCw className="h-3.5 w-3.5" />
-            <span>Khởi động lại</span>
+            <span>{tr('Khởi động lại', 'Restart')}</span>
           </button>
         </div>
       </div>
@@ -149,7 +151,7 @@ export function VmWorkspace({
       {/* Segmented Navigation */}
       <div
         role="tablist"
-        aria-label="Công cụ CloudPhone"
+        aria-label={tr('Công cụ CloudPhone', 'CloudPhone tools')}
         className="inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-2xl bg-black/[0.05] p-1 dark:bg-white/[0.06]"
       >
         {tabs.map((t) => {

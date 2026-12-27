@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import type { PublicUser, QemuSetupState, QemuSetupStep, QemuSetupStepStatus } from '../shared/types';
 import { apiRequest } from '../lib/api';
+import { useLanguage } from '../lib/i18n';
 
 interface RuntimeSetupCardProps {
   user: PublicUser;
@@ -60,6 +61,7 @@ function StepIcon({ status }: { status: QemuSetupStepStatus }) {
 }
 
 export function RuntimeSetupCard({ user, onStatusChange }: RuntimeSetupCardProps) {
+  const { tr } = useLanguage();
   const [setup, setSetup] = useState<QemuSetupState | null>(null);
   const [retrying, setRetrying] = useState(false);
   const [downloadingQemu, setDownloadingQemu] = useState(false);
@@ -181,12 +183,12 @@ export function RuntimeSetupCard({ user, onStatusChange }: RuntimeSetupCardProps
             <div className="flex flex-wrap items-center gap-2">
               <p className="font-semibold text-[#111827] dark:text-white">
                 {isReady
-                  ? 'CloudPhone Runtime Ready'
+                  ? tr('Runtime CloudPhone đã sẵn sàng', 'CloudPhone Runtime Ready')
                   : isFailed
                     ? isAdmin
-                      ? 'Installation Failed — Server runtime needs attention'
-                      : 'Preparing CloudPhone Runtime'
-                    : 'Preparing CloudPhone Runtime'}
+                      ? tr('Cài đặt thất bại — Runtime máy chủ cần kiểm tra', 'Installation Failed — Server runtime needs attention')
+                      : tr('Đang chuẩn bị Runtime CloudPhone', 'Preparing CloudPhone Runtime')
+                    : tr('Đang chuẩn bị Runtime CloudPhone', 'Preparing CloudPhone Runtime')}
               </p>
               <span
                 className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
@@ -279,7 +281,7 @@ export function RuntimeSetupCard({ user, onStatusChange }: RuntimeSetupCardProps
                 className="inline-flex items-center gap-1.5 rounded-full bg-[#0A66FF] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#0052D6] disabled:opacity-50"
               >
                 <Download className={`h-3.5 w-3.5 ${downloadingQemu ? 'animate-pulse' : ''}`} aria-hidden="true" />
-                <span>{downloadingQemu ? 'Starting...' : 'Download QEMU'}</span>
+                <span>{downloadingQemu ? tr('Đang bắt đầu...', 'Starting...') : tr('Tải QEMU', 'Download QEMU')}</span>
               </button>
             )}
             <button
@@ -289,7 +291,7 @@ export function RuntimeSetupCard({ user, onStatusChange }: RuntimeSetupCardProps
               className="inline-flex items-center gap-1.5 rounded-full bg-[#111827] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#1F2937] disabled:opacity-50 dark:bg-white/15 dark:hover:bg-white/25"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${setup.running || retrying ? 'animate-spin' : ''}`} aria-hidden="true" />
-              <span>{setup.running || retrying ? 'Running...' : 'Retry Installation'}</span>
+              <span>{setup.running || retrying ? tr('Đang chạy...', 'Running...') : tr('Thử cài lại', 'Retry Installation')}</span>
             </button>
           </div>
         )}
@@ -317,10 +319,16 @@ export function RuntimeSetupCard({ user, onStatusChange }: RuntimeSetupCardProps
           </div>
           <p className="mt-1.5 text-[11px] text-[#6B7280] dark:text-slate-400">
             {isPreparing
-              ? 'Server-side setup in progress — nothing is downloaded to your device.'
+              ? tr(
+                  'Đang thiết lập phía máy chủ — không tải tệp về thiết bị của bạn.',
+                  'Server-side setup in progress — nothing is downloaded to your device.',
+                )
               : isAdmin
-                ? `Progress: ${overallPercent}% · Docker CLI: ${setup.dockerAvailable ? (setup.dockerRunning ? 'running' : 'installed (daemon stopped)') : 'not detected'} · Privileges: ${setup.hasPrivileges ? 'root/sudo' : 'restricted'}`
-                : `Setup progress: ${overallPercent}% · You can continue using Dashboard, Docs, and Support.`}
+                ? `Progress: ${overallPercent}% · Docker CLI: ${setup.dockerAvailable ? (setup.dockerRunning ? 'running' : 'installed (daemon stopped)') : 'not detected'} · Privileges: ${setup.hasPrivileges ? 'root/sudo' : 'restricted (curl fallback)'}`
+                : tr(
+                    `Tiến độ thiết lập: ${overallPercent}% · Bạn vẫn có thể sử dụng Dashboard, Docs và Support.`,
+                    `Setup progress: ${overallPercent}% · You can continue using Dashboard, Docs, and Support.`,
+                  )}
           </p>
         </div>
       )}

@@ -1,5 +1,6 @@
 {
   "autoAttempted": true,
   "lastPhase": "Installation Failed",
-  "lastError": "Hosting hiện tại không có quyền root/Docker để tự cài QEMU. Hãy triển khai bằng Dockerfile (đã cài sẵn QEMU TCG) để chạy máy ảo thật."
+  "lastError": "QEMU đã sẵn sàng nhưng chưa có tệp Android 15 AOSP image (.img/.qcow2).",
+  "qemuSha256": "31399af8d874176f104679c6aae8c8741bcd86283dbc8de1fce8a140f67f1448"
 }

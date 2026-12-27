@@ -18,6 +18,7 @@ import {
   validateUsername,
 } from '../shared/validation';
 import { apiRequest, setAuthToken } from '../lib/api';
+import { useLanguage } from '../lib/i18n';
 import { BrandLogo, MoonWordmark } from './BrandLogo';
 
 export type AuthMode = 'login' | 'register' | 'forgot' | 'admin-claim' | 'appeal';
@@ -37,6 +38,7 @@ export function AuthScreen({
   onAuthenticated,
   onBackHome,
 }: AuthScreenProps) {
+  const { lang, isEn, tr, toggleLang } = useLanguage();
   const [mode, setMode] = useState<AuthMode>(initialMode);
   const [step, setStep] = useState(1);
   const [direction, setDirection] = useState<'forward' | 'back'>('forward');
@@ -113,14 +115,19 @@ export function AuthScreen({
         setUsernameStatus({
           checking: false,
           available: res.available,
-          message: res.error || (res.available ? 'Tên @ hợp lệ và có thể sử dụng.' : undefined),
+          message:
+            res.error ||
+            (res.available
+              ? tr('Tên @ hợp lệ và có thể sử dụng.', 'This @handle is valid and available.')
+              : undefined),
         });
       } catch {
         setUsernameStatus({ checking: false, available: null });
       }
     }, 300);
     return () => clearTimeout(timer);
-  }, [username, mode, step]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [username, mode, step, lang]);
 
   const goStep = (next: number) => {
     setError(null);
@@ -133,7 +140,12 @@ export function AuthScreen({
     setError(null);
     setSuspendedInfo(null);
     if (!loginId.trim() || !loginPass) {
-      setError('Vui lòng nhập Gmail hoặc tên @ và mật khẩu.');
+      setError(
+        tr(
+          'Vui lòng nhập Gmail hoặc tên @ và mật khẩu.',
+          'Please enter your Gmail or @handle and password.',
+        ),
+      );
       return;
     }
     setLoading(true);
@@ -164,13 +176,13 @@ export function AuthScreen({
           setAppealId(loginId.trim());
           setAppealPassword(loginPass);
         }
-        setError(data.error || 'Đăng nhập thất bại.');
+        setError(data.error || tr('Đăng nhập thất bại.', 'Sign in failed.'));
         return;
       }
       if (data.token) setAuthToken(data.token);
       if (data.user) onAuthenticated(data.user);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Đăng nhập thất bại.');
+      setError(err instanceof Error ? err.message : tr('Đăng nhập thất bại.', 'Sign in failed.'));
     } finally {
       setLoading(false);
     }
@@ -181,7 +193,12 @@ export function AuthScreen({
     setError(null);
     setInfo(null);
     if (!appealId.trim() || !appealPassword || appealReason.trim().length < 10) {
-      setError('Vui lòng nhập tài khoản, mật khẩu xác minh và lý do kháng cáo (tối thiểu 10 ký tự).');
+      setError(
+        tr(
+          'Vui lòng nhập tài khoản, mật khẩu xác minh và lý do kháng cáo (tối thiểu 10 ký tự).',
+          'Please enter your account, verification password, and appeal reason (at least 10 characters).',
+        ),
+      );
       return;
     }
     setLoading(true);
@@ -196,11 +213,18 @@ export function AuthScreen({
           evidence: appealEvidence.trim() || undefined,
         }),
       });
-      setInfo(`Đã gửi kháng cáo thành công (Mã: ${res.appeal.id}). Quản trị viên sẽ xem xét và phản hồi.`);
+      setInfo(
+        tr(
+          `Đã gửi kháng cáo thành công (Mã: ${res.appeal.id}). Quản trị viên sẽ xem xét và phản hồi.`,
+          `Appeal submitted (ID: ${res.appeal.id}). An administrator will review it and respond.`,
+        ),
+      );
       setAppealReason('');
       setAppealEvidence('');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Không thể gửi kháng cáo.');
+      setError(
+        err instanceof Error ? err.message : tr('Không thể gửi kháng cáo.', 'Unable to submit appeal.'),
+      );
     } finally {
       setLoading(false);
     }
@@ -212,7 +236,7 @@ export function AuthScreen({
     setInfo(null);
     const check = validateGmailEmail(forgotEmail);
     if (!check.valid) {
-      setError(check.error || 'Gmail không hợp lệ.');
+      setError(check.error || tr('Gmail không hợp lệ.', 'Invalid Gmail address.'));
       return;
     }
     setLoading(true);
@@ -223,7 +247,9 @@ export function AuthScreen({
       });
       setInfo(res.message);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Không thể gửi yêu cầu.');
+      setError(
+        err instanceof Error ? err.message : tr('Không thể gửi yêu cầu.', 'Unable to submit request.'),
+      );
     } finally {
       setLoading(false);
     }
@@ -235,7 +261,7 @@ export function AuthScreen({
       if (!isGuest) {
         const check = validateGmailEmail(regEmail);
         if (!check.valid) {
-          setError(check.error || 'Gmail không hợp lệ.');
+          setError(check.error || tr('Gmail không hợp lệ.', 'Invalid Gmail address.'));
           return;
         }
       }
@@ -249,7 +275,7 @@ export function AuthScreen({
     if (step === 3) {
       const check = validateDisplayName(displayName);
       if (!check.valid) {
-        setError(check.error || 'Tên hiển thị không hợp lệ.');
+        setError(check.error || tr('Tên hiển thị không hợp lệ.', 'Invalid display name.'));
         return;
       }
       goStep(4);
@@ -258,11 +284,14 @@ export function AuthScreen({
     if (step === 4) {
       const check = validateUsername(username);
       if (!check.valid) {
-        setError(check.error || 'Tên @ không hợp lệ.');
+        setError(check.error || tr('Tên @ không hợp lệ.', 'Invalid @handle.'));
         return;
       }
       if (usernameStatus.available === false) {
-        setError(usernameStatus.message || 'Tên @ này đã được sử dụng.');
+        setError(
+          usernameStatus.message ||
+            tr('Tên @ này đã được sử dụng.', 'This @handle is already taken.'),
+        );
         return;
       }
       goStep(5);
@@ -271,7 +300,7 @@ export function AuthScreen({
     if (step === 5) {
       const check = validatePassword(regPassword);
       if (!check.valid) {
-        setError(check.error || 'Mật khẩu không hợp lệ.');
+        setError(check.error || tr('Mật khẩu không hợp lệ.', 'Invalid password.'));
         return;
       }
       goStep(6);
@@ -280,7 +309,7 @@ export function AuthScreen({
     if (step === 6) {
       const match = validatePasswordMatch(regPassword, regConfirm);
       if (!match.valid) {
-        setError(match.error || 'Mật khẩu không trùng khớp.');
+        setError(match.error || tr('Mật khẩu không trùng khớp.', 'Passwords do not match.'));
         return;
       }
       setLoading(true);
@@ -299,7 +328,7 @@ export function AuthScreen({
         setAuthToken(res.token);
         onAuthenticated(res.user);
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Đăng ký thất bại.');
+        setError(err instanceof Error ? err.message : tr('Đăng ký thất bại.', 'Registration failed.'));
       } finally {
         setLoading(false);
       }
@@ -311,12 +340,12 @@ export function AuthScreen({
     setError(null);
     const pCheck = validatePassword(adminPassword);
     if (!pCheck.valid) {
-      setError(pCheck.error || 'Mật khẩu chưa đạt yêu cầu.');
+      setError(pCheck.error || tr('Mật khẩu chưa đạt yêu cầu.', 'Password does not meet requirements.'));
       return;
     }
     const mCheck = validatePasswordMatch(adminPassword, adminConfirm);
     if (!mCheck.valid) {
-      setError(mCheck.error || 'Mật khẩu xác nhận không khớp.');
+      setError(mCheck.error || tr('Mật khẩu xác nhận không khớp.', 'Passwords do not match.'));
       return;
     }
     setLoading(true);
@@ -334,19 +363,21 @@ export function AuthScreen({
       setAuthToken(res.token);
       onAuthenticated(res.user);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Không thể thiết lập Admin.');
+      setError(
+        err instanceof Error ? err.message : tr('Không thể thiết lập Admin.', 'Unable to claim Admin.'),
+      );
     } finally {
       setLoading(false);
     }
   };
 
   const stepTitles = [
-    'Nhập Gmail hoặc bỏ qua',
-    'Xác thực email',
-    'Tên hiển thị',
-    'Chọn tên @',
-    'Tạo mật khẩu',
-    'Xác nhận mật khẩu',
+    tr('Nhập Gmail hoặc bỏ qua', 'Enter Gmail or skip'),
+    tr('Xác thực email', 'Email verification'),
+    tr('Tên hiển thị', 'Display name'),
+    tr('Chọn tên @', 'Choose your @handle'),
+    tr('Tạo mật khẩu', 'Create a password'),
+    tr('Xác nhận mật khẩu', 'Confirm password'),
   ];
 
   const animClass = direction === 'forward' ? 'animate-moon-slide-in' : 'animate-moon-slide-back';
@@ -360,11 +391,22 @@ export function AuthScreen({
           className="inline-flex items-center gap-1.5 text-sm font-medium text-[#4B5563] transition-colors hover:text-[#111827] dark:text-slate-300 dark:hover:text-white"
         >
           <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-          <span>Trang chủ</span>
+          <span>{tr('Trang chủ', 'Home')}</span>
         </button>
-        <div className="flex items-center gap-2 text-sm">
-          <BrandLogo size={24} />
-          <MoonWordmark />
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            data-testid="auth-lang-toggle"
+            onClick={toggleLang}
+            aria-label={isEn ? 'Chuyển sang Tiếng Việt' : 'Switch to English'}
+            className="rounded-full border border-black/[0.1] bg-white px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide text-[#374151] transition-colors hover:bg-black/[0.04] dark:border-white/15 dark:bg-white/[0.06] dark:text-slate-200 dark:hover:bg-white/10"
+          >
+            {isEn ? 'EN' : 'VI'}
+          </button>
+          <div className="flex items-center gap-2 text-sm">
+            <BrandLogo size={24} />
+            <MoonWordmark />
+          </div>
         </div>
       </div>
 
@@ -375,10 +417,13 @@ export function AuthScreen({
             <form onSubmit={handleLoginSubmit} className="space-y-5">
               <div>
                 <h1 className="font-display text-2xl font-semibold tracking-tight text-[#111827] dark:text-white">
-                  Đăng nhập
+                  {tr('Đăng nhập', 'Sign in')}
                 </h1>
                 <p className="mt-1.5 text-sm text-[#6B7280] dark:text-slate-400">
-                  Truy cập các máy CloudPhone của bạn trên Moon Studio.
+                  {tr(
+                    'Truy cập các máy CloudPhone của bạn trên Moon Studio.',
+                    'Access your Moon Studio CloudPhone instances.',
+                  )}
                 </p>
               </div>
 
@@ -390,11 +435,15 @@ export function AuthScreen({
                   <p>{error}</p>
                   {suspendedInfo && (
                     <div className="space-y-1.5 border-t border-red-200 pt-2 text-xs text-[#7F1D1D]">
-                      {suspendedInfo.reason && <p>Lý do: {suspendedInfo.reason}</p>}
+                      {suspendedInfo.reason && (
+                        <p>
+                          {tr('Lý do:', 'Reason:')} {suspendedInfo.reason}
+                        </p>
+                      )}
                       {suspendedInfo.until && (
                         <p>
-                          Hết hạn tạm khóa:{' '}
-                          {new Date(suspendedInfo.until).toLocaleString('vi-VN')}
+                          {tr('Hết hạn tạm khóa:', 'Suspension ends:')}{' '}
+                          {new Date(suspendedInfo.until).toLocaleString(isEn ? 'en-US' : 'vi-VN')}
                         </p>
                       )}
                       <button
@@ -406,7 +455,7 @@ export function AuthScreen({
                         }}
                         className="mt-1 inline-flex items-center rounded-full bg-[#B91C1C] px-3.5 py-1.5 text-[11px] font-semibold text-white hover:bg-[#991B1B]"
                       >
-                        Gửi kháng cáo tài khoản
+                        {tr('Gửi kháng cáo tài khoản', 'Submit account appeal')}
                       </button>
                     </div>
                   )}
@@ -416,9 +465,9 @@ export function AuthScreen({
               <div>
                 <label
                   htmlFor="login-identifier"
-                  className="block text-xs font-medium text-[#374151]"
+                  className="block text-xs font-medium text-[#374151] dark:text-slate-300"
                 >
-                  Gmail hoặc tên @
+                  {tr('Gmail hoặc tên @', 'Gmail or @handle')}
                 </label>
                 <input
                   id="login-identifier"
@@ -426,7 +475,7 @@ export function AuthScreen({
                   autoComplete="username"
                   value={loginId}
                   onChange={(e) => setLoginId(e.target.value)}
-                  placeholder="ten@gmail.com hoặc robx_VN"
+                  placeholder={tr('ten@gmail.com hoặc robx_VN', 'name@gmail.com or robx_VN')}
                   className="mt-1.5 w-full rounded-xl border border-black/[0.12] bg-[#FAFAFB] px-3.5 py-2.5 text-sm text-[#111827] transition-colors focus:border-[#0A66FF] focus:bg-white focus:outline-none dark:border-white/15 dark:bg-white/[0.06] dark:text-white dark:focus:bg-white/[0.1]"
                 />
               </div>
@@ -435,9 +484,9 @@ export function AuthScreen({
                 <div className="flex items-center justify-between">
                   <label
                     htmlFor="login-password"
-                    className="block text-xs font-medium text-[#374151]"
+                    className="block text-xs font-medium text-[#374151] dark:text-slate-300"
                   >
-                    Mật khẩu
+                    {tr('Mật khẩu', 'Password')}
                   </label>
                   <button
                     type="button"
@@ -448,7 +497,7 @@ export function AuthScreen({
                     }}
                     className="text-xs font-medium text-[#0A66FF] hover:underline"
                   >
-                    Quên mật khẩu?
+                    {tr('Quên mật khẩu?', 'Forgot password?')}
                   </button>
                 </div>
                 <div className="relative mt-1.5">
@@ -458,13 +507,17 @@ export function AuthScreen({
                     autoComplete="current-password"
                     value={loginPass}
                     onChange={(e) => setLoginPass(e.target.value)}
-                    placeholder="Nhập mật khẩu"
+                    placeholder={tr('Nhập mật khẩu', 'Enter your password')}
                     className="w-full rounded-xl border border-black/[0.12] bg-[#FAFAFB] px-3.5 py-2.5 pr-10 text-sm text-[#111827] transition-colors focus:border-[#0A66FF] focus:bg-white focus:outline-none dark:border-white/15 dark:bg-white/[0.06] dark:text-white dark:focus:bg-white/[0.1]"
                   />
                   <button
                     type="button"
                     onClick={() => setShowPass((v) => !v)}
-                    aria-label={showPass ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                    aria-label={
+                      showPass
+                        ? tr('Ẩn mật khẩu', 'Hide password')
+                        : tr('Hiện mật khẩu', 'Show password')
+                    }
                     className="absolute right-3 top-1/2 -translate-y-1/2 text-[#6B7280] hover:text-[#111827]"
                   >
                     {showPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
@@ -478,17 +531,20 @@ export function AuthScreen({
                 className="flex w-full items-center justify-center gap-2 rounded-full bg-[#0A66FF] py-3 text-sm font-medium text-white transition-all hover:bg-[#0052D6] active:scale-[0.99] disabled:opacity-60"
               >
                 {loading && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
-                <span>Đăng nhập</span>
+                <span>{tr('Đăng nhập', 'Sign in')}</span>
               </button>
 
               {!capabilities?.googleOauthConfigured && (
-                <p className="text-center text-xs text-[#6B7280]">
-                  Đăng nhập Google OAuth hiện chưa cấu hình biến GOOGLE_OAUTH_CLIENT_ID trên máy chủ này.
+                <p className="text-center text-xs text-[#6B7280] dark:text-slate-400">
+                  {tr(
+                    'Đăng nhập Google OAuth hiện chưa cấu hình biến GOOGLE_OAUTH_CLIENT_ID trên máy chủ này.',
+                    'Google OAuth sign-in is not configured (GOOGLE_OAUTH_CLIENT_ID is unset on this server).',
+                  )}
                 </p>
               )}
 
-              <div className="border-t border-black/[0.06] pt-4 text-center text-sm text-[#6B7280]">
-                Chưa có tài khoản?{' '}
+              <div className="border-t border-black/[0.06] pt-4 text-center text-sm text-[#6B7280] dark:border-white/10 dark:text-slate-400">
+                {tr('Chưa có tài khoản?', 'No account yet?')}{' '}
                 <button
                   type="button"
                   onClick={() => {
@@ -498,7 +554,7 @@ export function AuthScreen({
                   }}
                   className="font-medium text-[#0A66FF] hover:underline"
                 >
-                  Đăng ký ngay
+                  {tr('Đăng ký ngay', 'Create one')}
                 </button>
               </div>
               <div className="text-center">
@@ -511,7 +567,7 @@ export function AuthScreen({
                   }}
                   className="text-xs font-medium text-[#6B7280] hover:text-[#111827] dark:text-slate-400 dark:hover:text-white"
                 >
-                  Tài khoản bị tạm khóa? Gửi kháng cáo
+                  {tr('Tài khoản bị tạm khóa? Gửi kháng cáo', 'Account suspended? Submit an appeal')}
                 </button>
               </div>
               {capabilities && !capabilities.adminClaimed && (
@@ -522,9 +578,9 @@ export function AuthScreen({
                       setError(null);
                       setMode('admin-claim');
                     }}
-                    className="text-xs font-medium text-[#4B5563] hover:text-[#111827]"
+                    className="text-xs font-medium text-[#4B5563] hover:text-[#111827] dark:text-slate-400 dark:hover:text-white"
                   >
-                    Thiết lập tài khoản Admin lần đầu
+                    {tr('Thiết lập tài khoản Admin lần đầu', 'First-time Admin setup')}
                   </button>
                 </div>
               )}
@@ -535,11 +591,13 @@ export function AuthScreen({
           {mode === 'register' && (
             <div className="space-y-6">
               <div>
-                <div className="flex items-center justify-between text-xs font-medium text-[#6B7280]">
-                  <span>Bước {step} / {TOTAL_STEPS}</span>
+                <div className="flex items-center justify-between text-xs font-medium text-[#6B7280] dark:text-slate-400">
+                  <span>
+                    {tr('Bước', 'Step')} {step} / {TOTAL_STEPS}
+                  </span>
                   <span className="tabular-nums">{Math.round((step / TOTAL_STEPS) * 100)}%</span>
                 </div>
-                <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-black/[0.06]">
+                <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-black/[0.06] dark:bg-white/10">
                   <div
                     className="h-full rounded-full bg-[#0A66FF] transition-all duration-300"
                     style={{ width: `${(step / TOTAL_STEPS) * 100}%` }}
@@ -562,12 +620,23 @@ export function AuthScreen({
               <div key={step} className={animClass}>
                 {step === 1 && (
                   <div className="space-y-4">
-                    <p className="text-sm text-[#4B5563]">
-                      Chỉ chấp nhận địa chỉ email có đuôi <span className="font-mono text-[#111827]">@gmail.com</span>. Bạn cũng có thể bỏ qua để tạo tài khoản khách.
+                    <p className="text-sm text-[#4B5563] dark:text-slate-300">
+                      {tr(
+                        'Chỉ chấp nhận địa chỉ email có đuôi ',
+                        'Only email addresses ending in ',
+                      )}
+                      <span className="font-mono text-[#111827] dark:text-white">@gmail.com</span>
+                      {tr(
+                        '. Bạn cũng có thể bỏ qua để tạo tài khoản khách.',
+                        ' are accepted. You can also skip to create a guest account.',
+                      )}
                     </p>
                     <div>
-                      <label htmlFor="reg-email" className="block text-xs font-medium text-[#374151]">
-                        Địa chỉ Gmail
+                      <label
+                        htmlFor="reg-email"
+                        className="block text-xs font-medium text-[#374151] dark:text-slate-300"
+                      >
+                        {tr('Địa chỉ Gmail', 'Gmail address')}
                       </label>
                       <input
                         id="reg-email"
@@ -575,11 +644,11 @@ export function AuthScreen({
                         disabled={isGuest}
                         value={regEmail}
                         onChange={(e) => setRegEmail(e.target.value)}
-                        placeholder="ten@gmail.com"
+                        placeholder={tr('ten@gmail.com', 'name@gmail.com')}
                         className="mt-1.5 w-full rounded-xl border border-black/[0.12] bg-[#FAFAFB] px-3.5 py-2.5 text-sm text-[#111827] focus:border-[#0A66FF] focus:bg-white focus:outline-none dark:border-white/15 dark:bg-white/[0.06] dark:text-white dark:focus:bg-white/[0.1] disabled:opacity-50"
                       />
                     </div>
-                    <label className="flex cursor-pointer items-start gap-3 rounded-2xl bg-[#F5F5F7] p-3.5 text-sm text-[#374151]">
+                    <label className="flex cursor-pointer items-start gap-3 rounded-2xl bg-[#F5F5F7] p-3.5 text-sm text-[#374151] dark:bg-white/[0.05] dark:text-slate-300">
                       <input
                         type="checkbox"
                         checked={isGuest}
@@ -591,12 +660,14 @@ export function AuthScreen({
                         className="mt-0.5 h-4 w-4 accent-[#0A66FF]"
                       />
                       <span>
-                        <span className="font-medium text-[#111827]">
-                          Bỏ qua và tạo tài khoản khách
+                        <span className="font-medium text-[#111827] dark:text-white">
+                          {tr('Bỏ qua và tạo tài khoản khách', 'Skip and create a guest account')}
                         </span>
-                        <span className="mt-1 block text-xs text-[#6B7280]">
-                          Lưu ý quan trọng: Tài khoản khách chưa liên kết Gmail sau 30 ngày có thể
-                          bị tự động xóa cùng toàn bộ dữ liệu và máy ảo.
+                        <span className="mt-1 block text-xs text-[#6B7280] dark:text-slate-400">
+                          {tr(
+                            'Lưu ý quan trọng: Tài khoản khách chưa liên kết Gmail sau 30 ngày có thể bị tự động xóa cùng toàn bộ dữ liệu và máy ảo.',
+                            'Important: Guest accounts without a linked Gmail may be automatically removed after 30 days along with all data and VMs.',
+                          )}
                         </span>
                       </span>
                     </label>
@@ -606,26 +677,37 @@ export function AuthScreen({
                 {step === 2 && (
                   <div className="space-y-4">
                     {isGuest ? (
-                      <div className="rounded-2xl bg-[#FFFBEB] p-4 text-sm text-[#92400E]">
+                      <div className="rounded-2xl bg-[#FFFBEB] p-4 text-sm text-[#92400E] dark:bg-amber-950/40 dark:text-amber-200">
                         <div className="flex items-start gap-2.5">
                           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
                           <div>
-                            <p className="font-medium">Chế độ tài khoản khách</p>
+                            <p className="font-medium">{tr('Chế độ tài khoản khách', 'Guest account mode')}</p>
                             <p className="mt-1 text-xs leading-relaxed">
-                              Bạn đã chọn bỏ qua email. Bạn có thể liên kết Gmail bất kỳ lúc nào tại{' '}
-                              <span className="font-medium">Settings → Security → Link Gmail</span> để
-                              không bị xóa sau 30 ngày.
+                              {tr(
+                                'Bạn đã chọn bỏ qua email. Bạn có thể liên kết Gmail bất kỳ lúc nào tại ',
+                                'You chose to skip email. You can link a Gmail address anytime under ',
+                              )}
+                              <span className="font-medium">Settings → Security → Link Gmail</span>
+                              {tr(' để không bị xóa sau 30 ngày.', ' to avoid 30-day expiry.')}
                             </p>
                           </div>
                         </div>
                       </div>
                     ) : (
-                      <div className="rounded-2xl bg-[#F5F5F7] p-4 text-sm text-[#374151]">
-                        <p className="font-medium text-[#111827]">Trạng thái xác thực email</p>
-                        <p className="mt-1.5 text-xs leading-relaxed text-[#4B5563]">
+                      <div className="rounded-2xl bg-[#F5F5F7] p-4 text-sm text-[#374151] dark:bg-white/[0.05] dark:text-slate-300">
+                        <p className="font-medium text-[#111827] dark:text-white">
+                          {tr('Trạng thái xác thực email', 'Email verification status')}
+                        </p>
+                        <p className="mt-1.5 text-xs leading-relaxed text-[#4B5563] dark:text-slate-400">
                           {capabilities?.firebaseConfigured
-                            ? `Firebase Authentication đã sẵn sàng. Sau khi tạo tài khoản, hãy xác minh địa chỉ ${regEmail}.`
-                            : `Máy chủ hiện chưa cấu hình Firebase Authentication hoặc SMTP. Tài khoản với email ${regEmail} vẫn được tạo bình thường và hiển thị rõ trạng thái "Email chưa được xác minh".`}
+                            ? tr(
+                                `Firebase Authentication đã sẵn sàng. Sau khi tạo tài khoản, hãy xác minh địa chỉ ${regEmail}.`,
+                                `Firebase Authentication is ready. After signing up, please verify ${regEmail}.`,
+                              )
+                            : tr(
+                                `Máy chủ hiện chưa cấu hình Firebase Authentication hoặc SMTP. Tài khoản với email ${regEmail} vẫn được tạo bình thường và hiển thị rõ trạng thái "Email chưa được xác minh".`,
+                                `Firebase Authentication or SMTP is not configured on this server. Your account for ${regEmail} will still be created and clearly labeled "Email not verified".`,
+                              )}
                         </p>
                       </div>
                     )}
@@ -634,28 +716,37 @@ export function AuthScreen({
 
                 {step === 3 && (
                   <div className="space-y-3">
-                    <label htmlFor="reg-display" className="block text-xs font-medium text-[#374151]">
-                      Tên hiển thị (3–20 ký tự, cho phép ký tự đặc biệt)
+                    <label
+                      htmlFor="reg-display"
+                      className="block text-xs font-medium text-[#374151] dark:text-slate-300"
+                    >
+                      {tr(
+                        'Tên hiển thị (3–20 ký tự, cho phép ký tự đặc biệt)',
+                        'Display name (3–20 characters, special characters allowed)',
+                      )}
                     </label>
                     <input
                       id="reg-display"
                       type="text"
                       value={displayName}
                       onChange={(e) => setDisplayName(e.target.value)}
-                      placeholder="Ví dụ: An Nguyen"
+                      placeholder={tr('Ví dụ: An Nguyen', 'Example: Alex Nguyen')}
                       maxLength={20}
                       className="w-full rounded-xl border border-black/[0.12] bg-[#FAFAFB] px-3.5 py-2.5 text-sm text-[#111827] focus:border-[#0A66FF] focus:bg-white focus:outline-none dark:border-white/15 dark:bg-white/[0.06] dark:text-white dark:focus:bg-white/[0.1]"
                     />
-                    <p className="text-xs text-[#6B7280] tabular-nums">
-                      {displayName.trim().length} / 20 ký tự
+                    <p className="text-xs text-[#6B7280] tabular-nums dark:text-slate-400">
+                      {displayName.trim().length} / 20 {tr('ký tự', 'characters')}
                     </p>
                   </div>
                 )}
 
                 {step === 4 && (
                   <div className="space-y-3">
-                    <label htmlFor="reg-username" className="block text-xs font-medium text-[#374151]">
-                      Tên @ duy nhất (3–20 ký tự)
+                    <label
+                      htmlFor="reg-username"
+                      className="block text-xs font-medium text-[#374151] dark:text-slate-300"
+                    >
+                      {tr('Tên @ duy nhất (3–20 ký tự)', 'Unique @handle (3–20 characters)')}
                     </label>
                     <div className="relative">
                       <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-sm text-[#6B7280]">
@@ -686,8 +777,11 @@ export function AuthScreen({
                         {usernameStatus.message}
                       </p>
                     ) : (
-                      <p className="text-xs text-[#6B7280]">
-                        Chỉ dùng chữ cái tiếng Anh, số và gạch dưới (_). Không bắt đầu hoặc kết thúc bằng _.
+                      <p className="text-xs text-[#6B7280] dark:text-slate-400">
+                        {tr(
+                          'Chỉ dùng chữ cái tiếng Anh, số và gạch dưới (_). Không bắt đầu hoặc kết thúc bằng _.',
+                          'Use English letters, numbers, and underscores (_) only. Cannot start or end with _.',
+                        )}
                       </p>
                     )}
                   </div>
@@ -695,8 +789,14 @@ export function AuthScreen({
 
                 {step === 5 && (
                   <div className="space-y-3">
-                    <label htmlFor="reg-pass" className="block text-xs font-medium text-[#374151]">
-                      Mật khẩu Moon Studio (tối thiểu 8 ký tự)
+                    <label
+                      htmlFor="reg-pass"
+                      className="block text-xs font-medium text-[#374151] dark:text-slate-300"
+                    >
+                      {tr(
+                        'Mật khẩu Moon Studio (tối thiểu 8 ký tự)',
+                        'Moon Studio password (at least 8 characters)',
+                      )}
                     </label>
                     <div className="relative">
                       <input
@@ -704,42 +804,56 @@ export function AuthScreen({
                         type={showPass ? 'text' : 'password'}
                         value={regPassword}
                         onChange={(e) => setRegPassword(e.target.value)}
-                        placeholder="Nhập mật khẩu an toàn"
+                        placeholder={tr('Nhập mật khẩu an toàn', 'Enter a strong password')}
                         className="w-full rounded-xl border border-black/[0.12] bg-[#FAFAFB] px-3.5 py-2.5 pr-10 text-sm text-[#111827] focus:border-[#0A66FF] focus:bg-white focus:outline-none dark:border-white/15 dark:bg-white/[0.06] dark:text-white dark:focus:bg-white/[0.1]"
                       />
                       <button
                         type="button"
                         onClick={() => setShowPass((v) => !v)}
-                        aria-label={showPass ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                        aria-label={
+                          showPass
+                            ? tr('Ẩn mật khẩu', 'Hide password')
+                            : tr('Hiện mật khẩu', 'Show password')
+                        }
                         className="absolute right-3 top-1/2 -translate-y-1/2 text-[#6B7280]"
                       >
                         {showPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                       </button>
                     </div>
-                    <p className="text-xs text-[#6B7280]">
-                      Mật khẩu được mã hóa scrypt tại máy chủ. Không bao giờ yêu cầu mật khẩu Google.
+                    <p className="text-xs text-[#6B7280] dark:text-slate-400">
+                      {tr(
+                        'Mật khẩu được mã hóa scrypt tại máy chủ. Không bao giờ yêu cầu mật khẩu Google.',
+                        'Passwords are hashed with scrypt on the server. We never ask for your Google password.',
+                      )}
                     </p>
                   </div>
                 )}
 
                 {step === 6 && (
                   <div className="space-y-3">
-                    <label htmlFor="reg-confirm" className="block text-xs font-medium text-[#374151]">
-                      Nhập lại mật khẩu để xác nhận
+                    <label
+                      htmlFor="reg-confirm"
+                      className="block text-xs font-medium text-[#374151] dark:text-slate-300"
+                    >
+                      {tr('Nhập lại mật khẩu để xác nhận', 'Re-enter your password to confirm')}
                     </label>
                     <input
                       id="reg-confirm"
                       type="password"
                       value={regConfirm}
                       onChange={(e) => setRegConfirm(e.target.value)}
-                      placeholder="Nhập lại mật khẩu"
+                      placeholder={tr('Nhập lại mật khẩu', 'Confirm password')}
                       className="w-full rounded-xl border border-black/[0.12] bg-[#FAFAFB] px-3.5 py-2.5 text-sm text-[#111827] focus:border-[#0A66FF] focus:bg-white focus:outline-none dark:border-white/15 dark:bg-white/[0.06] dark:text-white dark:focus:bg-white/[0.1]"
                     />
                     {regConfirm && regConfirm !== regPassword && (
-                      <p className="text-xs text-[#B91C1C]">Mật khẩu xác nhận không trùng khớp.</p>
+                      <p className="text-xs text-[#B91C1C]">
+                        {tr('Mật khẩu xác nhận không trùng khớp.', 'Passwords do not match.')}
+                      </p>
                     )}
                     {regConfirm && regConfirm === regPassword && (
-                      <p className="text-xs text-[#15803D]">Mật khẩu trùng khớp.</p>
+                      <p className="text-xs text-[#15803D]">
+                        {tr('Mật khẩu trùng khớp.', 'Passwords match.')}
+                      </p>
                     )}
                   </div>
                 )}
@@ -750,9 +864,9 @@ export function AuthScreen({
                   <button
                     type="button"
                     onClick={() => goStep(step - 1)}
-                    className="rounded-full bg-[#F3F4F6] px-5 py-2.5 text-sm font-medium text-[#111827] transition-colors hover:bg-[#E5E7EB]"
+                    className="rounded-full bg-[#F3F4F6] px-5 py-2.5 text-sm font-medium text-[#111827] transition-colors hover:bg-[#E5E7EB] dark:bg-white/10 dark:text-white"
                   >
-                    Quay lại
+                    {tr('Quay lại', 'Back')}
                   </button>
                 )}
                 <button
@@ -762,13 +876,17 @@ export function AuthScreen({
                   className="ml-auto inline-flex items-center gap-2 rounded-full bg-[#0A66FF] px-6 py-2.5 text-sm font-medium text-white transition-all hover:bg-[#0052D6] active:scale-[0.98] disabled:opacity-60"
                 >
                   {loading && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
-                  <span>{step === TOTAL_STEPS ? 'Hoàn tất đăng ký' : 'Tiếp tục'}</span>
+                  <span>
+                    {step === TOTAL_STEPS
+                      ? tr('Hoàn tất đăng ký', 'Complete sign up')
+                      : tr('Tiếp tục', 'Continue')}
+                  </span>
                   {step < TOTAL_STEPS && <ArrowRight className="h-4 w-4" aria-hidden="true" />}
                 </button>
               </div>
 
-              <div className="border-t border-black/[0.06] pt-4 text-center text-sm text-[#6B7280]">
-                Đã có tài khoản?{' '}
+              <div className="border-t border-black/[0.06] pt-4 text-center text-sm text-[#6B7280] dark:border-white/10 dark:text-slate-400">
+                {tr('Đã có tài khoản?', 'Already have an account?')}{' '}
                 <button
                   type="button"
                   onClick={() => {
@@ -777,7 +895,7 @@ export function AuthScreen({
                   }}
                   className="font-medium text-[#0A66FF] hover:underline"
                 >
-                  Đăng nhập
+                  {tr('Đăng nhập', 'Sign in')}
                 </button>
               </div>
             </div>
@@ -787,11 +905,14 @@ export function AuthScreen({
           {mode === 'forgot' && (
             <form onSubmit={handleForgotSubmit} className="space-y-5">
               <div>
-                <h1 className="font-display text-2xl font-semibold tracking-tight text-[#111827]">
-                  Quên mật khẩu
+                <h1 className="font-display text-2xl font-semibold tracking-tight text-[#111827] dark:text-white">
+                  {tr('Quên mật khẩu', 'Forgot password')}
                 </h1>
-                <p className="mt-1.5 text-sm text-[#6B7280]">
-                  Nhập địa chỉ @gmail.com đã đăng ký để yêu cầu đặt lại mật khẩu.
+                <p className="mt-1.5 text-sm text-[#6B7280] dark:text-slate-400">
+                  {tr(
+                    'Nhập địa chỉ @gmail.com đã đăng ký để yêu cầu đặt lại mật khẩu.',
+                    'Enter your registered @gmail.com address to request a password reset.',
+                  )}
                 </p>
               </div>
 
@@ -807,15 +928,18 @@ export function AuthScreen({
               )}
 
               <div>
-                <label htmlFor="forgot-email" className="block text-xs font-medium text-[#374151]">
-                  Địa chỉ Gmail
+                <label
+                  htmlFor="forgot-email"
+                  className="block text-xs font-medium text-[#374151] dark:text-slate-300"
+                >
+                  {tr('Địa chỉ Gmail', 'Gmail address')}
                 </label>
                 <input
                   id="forgot-email"
                   type="email"
                   value={forgotEmail}
                   onChange={(e) => setForgotEmail(e.target.value)}
-                  placeholder="ten@gmail.com"
+                  placeholder={tr('ten@gmail.com', 'name@gmail.com')}
                   className="mt-1.5 w-full rounded-xl border border-black/[0.12] bg-[#FAFAFB] px-3.5 py-2.5 text-sm text-[#111827] focus:border-[#0A66FF] focus:bg-white focus:outline-none dark:border-white/15 dark:bg-white/[0.06] dark:text-white dark:focus:bg-white/[0.1]"
                 />
               </div>
@@ -826,15 +950,15 @@ export function AuthScreen({
                 className="flex w-full items-center justify-center gap-2 rounded-full bg-[#0A66FF] py-3 text-sm font-medium text-white hover:bg-[#0052D6] disabled:opacity-60"
               >
                 {loading && <Loader2 className="h-4 w-4 animate-spin" />}
-                <span>Gửi yêu cầu</span>
+                <span>{tr('Gửi yêu cầu', 'Submit request')}</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setMode('login')}
-                className="block w-full text-center text-sm font-medium text-[#4B5563] hover:text-[#111827]"
+                className="block w-full text-center text-sm font-medium text-[#4B5563] hover:text-[#111827] dark:text-slate-400 dark:hover:text-white"
               >
-                Quay lại đăng nhập
+                {tr('Quay lại đăng nhập', 'Back to sign in')}
               </button>
             </form>
           )}
@@ -845,15 +969,18 @@ export function AuthScreen({
               <div className="flex items-start gap-3">
                 <ShieldCheck className="mt-0.5 h-6 w-6 shrink-0 text-[#0A66FF]" aria-hidden="true" />
                 <div>
-                  <h1 className="font-display text-xl font-semibold tracking-tight text-[#111827]">
-                    Thiết lập Admin lần đầu
+                  <h1 className="font-display text-xl font-semibold tracking-tight text-[#111827] dark:text-white">
+                    {tr('Thiết lập Admin lần đầu', 'First-time Admin setup')}
                   </h1>
-                  <p className="mt-1 text-xs leading-relaxed text-[#6B7280]">
-                    Tài khoản quản trị chính:{' '}
-                    <span className="font-mono text-[#111827]">
+                  <p className="mt-1 text-xs leading-relaxed text-[#6B7280] dark:text-slate-400">
+                    {tr('Tài khoản quản trị chính: ', 'Primary administrator account: ')}
+                    <span className="font-mono text-[#111827] dark:text-white">
                       {capabilities?.adminEmail || 'thienan291006@gmail.com'}
                     </span>
-                    . Hệ thống không lưu mật khẩu cố định trong mã nguồn.
+                    {tr(
+                      '. Hệ thống không lưu mật khẩu cố định trong mã nguồn.',
+                      '. No hardcoded password is stored in source code.',
+                    )}
                   </p>
                 </div>
               </div>
@@ -866,68 +993,86 @@ export function AuthScreen({
 
               {capabilities?.adminEnvPasscodeSet && (
                 <div>
-                  <label htmlFor="admin-passcode" className="block text-xs font-medium text-[#374151]">
-                    Mã ADMIN_PASSCODE trong .env
+                  <label
+                    htmlFor="admin-passcode"
+                    className="block text-xs font-medium text-[#374151] dark:text-slate-300"
+                  >
+                    {tr('Mã ADMIN_PASSCODE trong .env', 'ADMIN_PASSCODE from .env')}
                   </label>
                   <input
                     id="admin-passcode"
                     type="password"
                     value={adminPasscode}
                     onChange={(e) => setAdminPasscode(e.target.value)}
-                    className="mt-1 w-full rounded-xl border border-black/[0.12] bg-[#FAFAFB] px-3.5 py-2.5 text-sm"
+                    className="mt-1 w-full rounded-xl border border-black/[0.12] bg-[#FAFAFB] px-3.5 py-2.5 text-sm dark:border-white/15 dark:bg-white/[0.06] dark:text-white"
                   />
                 </div>
               )}
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label htmlFor="admin-display" className="block text-xs font-medium text-[#374151]">
-                    Tên hiển thị
+                  <label
+                    htmlFor="admin-display"
+                    className="block text-xs font-medium text-[#374151] dark:text-slate-300"
+                  >
+                    {tr('Tên hiển thị', 'Display name')}
                   </label>
                   <input
                     id="admin-display"
                     type="text"
                     value={adminDisplay}
                     onChange={(e) => setAdminDisplay(e.target.value)}
-                    className="mt-1 w-full rounded-xl border border-black/[0.12] bg-[#FAFAFB] px-3 py-2 text-sm"
+                    className="mt-1 w-full rounded-xl border border-black/[0.12] bg-[#FAFAFB] px-3 py-2 text-sm dark:border-white/15 dark:bg-white/[0.06] dark:text-white"
                   />
                 </div>
                 <div>
-                  <label htmlFor="admin-username" className="block text-xs font-medium text-[#374151]">
-                    Tên @
+                  <label
+                    htmlFor="admin-username"
+                    className="block text-xs font-medium text-[#374151] dark:text-slate-300"
+                  >
+                    {tr('Tên @', '@handle')}
                   </label>
                   <input
                     id="admin-username"
                     type="text"
                     value={adminUsername}
                     onChange={(e) => setAdminUsername(e.target.value)}
-                    className="mt-1 w-full rounded-xl border border-black/[0.12] bg-[#FAFAFB] px-3 py-2 text-sm"
+                    className="mt-1 w-full rounded-xl border border-black/[0.12] bg-[#FAFAFB] px-3 py-2 text-sm dark:border-white/15 dark:bg-white/[0.06] dark:text-white"
                   />
                 </div>
               </div>
 
               <div>
-                <label htmlFor="admin-pass" className="block text-xs font-medium text-[#374151]">
-                  Mật khẩu quản trị (tối thiểu 8 ký tự)
+                <label
+                  htmlFor="admin-pass"
+                  className="block text-xs font-medium text-[#374151] dark:text-slate-300"
+                >
+                  {tr(
+                    'Mật khẩu quản trị (tối thiểu 8 ký tự)',
+                    'Admin password (at least 8 characters)',
+                  )}
                 </label>
                 <input
                   id="admin-pass"
                   type="password"
                   value={adminPassword}
                   onChange={(e) => setAdminPassword(e.target.value)}
-                  className="mt-1 w-full rounded-xl border border-black/[0.12] bg-[#FAFAFB] px-3.5 py-2.5 text-sm"
+                  className="mt-1 w-full rounded-xl border border-black/[0.12] bg-[#FAFAFB] px-3.5 py-2.5 text-sm dark:border-white/15 dark:bg-white/[0.06] dark:text-white"
                 />
               </div>
               <div>
-                <label htmlFor="admin-confirm" className="block text-xs font-medium text-[#374151]">
-                  Nhập lại mật khẩu
+                <label
+                  htmlFor="admin-confirm"
+                  className="block text-xs font-medium text-[#374151] dark:text-slate-300"
+                >
+                  {tr('Nhập lại mật khẩu', 'Confirm password')}
                 </label>
                 <input
                   id="admin-confirm"
                   type="password"
                   value={adminConfirm}
                   onChange={(e) => setAdminConfirm(e.target.value)}
-                  className="mt-1 w-full rounded-xl border border-black/[0.12] bg-[#FAFAFB] px-3.5 py-2.5 text-sm"
+                  className="mt-1 w-full rounded-xl border border-black/[0.12] bg-[#FAFAFB] px-3.5 py-2.5 text-sm dark:border-white/15 dark:bg-white/[0.06] dark:text-white"
                 />
               </div>
 
@@ -937,15 +1082,15 @@ export function AuthScreen({
                 className="flex w-full items-center justify-center gap-2 rounded-full bg-[#111827] py-3 text-sm font-medium text-white hover:bg-[#1F2937] disabled:opacity-60"
               >
                 {loading && <Loader2 className="h-4 w-4 animate-spin" />}
-                <span>Kích hoạt quyền Admin</span>
+                <span>{tr('Kích hoạt quyền Admin', 'Activate Admin')}</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setMode('login')}
-                className="block w-full text-center text-sm font-medium text-[#4B5563] hover:text-[#111827]"
+                className="block w-full text-center text-sm font-medium text-[#4B5563] hover:text-[#111827] dark:text-slate-400 dark:hover:text-white"
               >
-                Quay lại đăng nhập
+                {tr('Quay lại đăng nhập', 'Back to sign in')}
               </button>
             </form>
           )}
@@ -955,11 +1100,13 @@ export function AuthScreen({
             <form onSubmit={handleAppealSubmit} className="space-y-4">
               <div>
                 <h1 className="font-display text-2xl font-semibold tracking-tight text-[#111827] dark:text-white">
-                  Kháng cáo tài khoản bị khóa
+                  {tr('Kháng cáo tài khoản bị khóa', 'Account suspension appeal')}
                 </h1>
                 <p className="mt-1 text-xs leading-relaxed text-[#6B7280] dark:text-slate-400">
-                  Xác minh quyền sở hữu tài khoản và mô tả lý do để quản trị viên xem xét mở khóa.
-                  Không nhập mật khẩu Google hay API key vào nội dung giải trình.
+                  {tr(
+                    'Xác minh quyền sở hữu tài khoản và mô tả lý do để quản trị viên xem xét mở khóa. Không nhập mật khẩu Google hay API key vào nội dung giải trình.',
+                    'Verify account ownership and explain your request for administrator review. Never enter Google passwords or API keys.',
+                  )}
                 </p>
               </div>
 
@@ -975,8 +1122,11 @@ export function AuthScreen({
               )}
 
               <div>
-                <label htmlFor="appeal-id" className="block text-xs font-medium text-[#374151] dark:text-slate-300">
-                  Gmail hoặc tên @ của tài khoản
+                <label
+                  htmlFor="appeal-id"
+                  className="block text-xs font-medium text-[#374151] dark:text-slate-300"
+                >
+                  {tr('Gmail hoặc tên @ của tài khoản', 'Account Gmail or @handle')}
                 </label>
                 <input
                   id="appeal-id"
@@ -987,8 +1137,11 @@ export function AuthScreen({
                 />
               </div>
               <div>
-                <label htmlFor="appeal-pass" className="block text-xs font-medium text-[#374151] dark:text-slate-300">
-                  Mật khẩu xác minh Moon Studio
+                <label
+                  htmlFor="appeal-pass"
+                  className="block text-xs font-medium text-[#374151] dark:text-slate-300"
+                >
+                  {tr('Mật khẩu xác minh Moon Studio', 'Moon Studio verification password')}
                 </label>
                 <input
                   id="appeal-pass"
@@ -1000,21 +1153,27 @@ export function AuthScreen({
                 />
               </div>
               <div>
-                <label htmlFor="appeal-email" className="block text-xs font-medium text-[#374151] dark:text-slate-300">
-                  Email liên hệ (tùy chọn)
+                <label
+                  htmlFor="appeal-email"
+                  className="block text-xs font-medium text-[#374151] dark:text-slate-300"
+                >
+                  {tr('Email liên hệ (tùy chọn)', 'Contact email (optional)')}
                 </label>
                 <input
                   id="appeal-email"
                   type="email"
                   value={appealEmail}
                   onChange={(e) => setAppealEmail(e.target.value)}
-                  placeholder="ten@gmail.com"
+                  placeholder={tr('ten@gmail.com', 'name@gmail.com')}
                   className="mt-1 w-full rounded-xl border border-black/[0.12] bg-[#FAFAFB] px-3.5 py-2 text-sm text-[#111827] dark:border-white/15 dark:bg-white/[0.06] dark:text-white"
                 />
               </div>
               <div>
-                <label htmlFor="appeal-reason" className="block text-xs font-medium text-[#374151] dark:text-slate-300">
-                  Lý do kháng cáo
+                <label
+                  htmlFor="appeal-reason"
+                  className="block text-xs font-medium text-[#374151] dark:text-slate-300"
+                >
+                  {tr('Lý do kháng cáo', 'Appeal reason')}
                 </label>
                 <textarea
                   id="appeal-reason"
@@ -1022,20 +1181,29 @@ export function AuthScreen({
                   rows={3}
                   value={appealReason}
                   onChange={(e) => setAppealReason(e.target.value)}
-                  placeholder="Giải thích rõ bối cảnh để đội ngũ xem xét..."
+                  placeholder={tr(
+                    'Giải thích rõ bối cảnh để đội ngũ xem xét...',
+                    'Explain the context for our team to review...',
+                  )}
                   className="mt-1 w-full rounded-xl border border-black/[0.12] bg-[#FAFAFB] px-3.5 py-2 text-sm text-[#111827] dark:border-white/15 dark:bg-white/[0.06] dark:text-white"
                 />
               </div>
               <div>
-                <label htmlFor="appeal-evidence" className="block text-xs font-medium text-[#374151] dark:text-slate-300">
-                  Bằng chứng / mã máy ảo liên quan (tùy chọn)
+                <label
+                  htmlFor="appeal-evidence"
+                  className="block text-xs font-medium text-[#374151] dark:text-slate-300"
+                >
+                  {tr(
+                    'Bằng chứng / mã máy ảo liên quan (tùy chọn)',
+                    'Evidence / related VM ID (optional)',
+                  )}
                 </label>
                 <textarea
                   id="appeal-evidence"
                   rows={2}
                   value={appealEvidence}
                   onChange={(e) => setAppealEvidence(e.target.value)}
-                  placeholder="Ví dụ: #MS-XXXXXX, thời điểm..."
+                  placeholder={tr('Ví dụ: #MS-XXXXXX, thời điểm...', 'Example: #MS-XXXXXX, timestamp...')}
                   className="mt-1 w-full rounded-xl border border-black/[0.12] bg-[#FAFAFB] px-3.5 py-2 text-xs text-[#111827] dark:border-white/15 dark:bg-white/[0.06] dark:text-white"
                 />
               </div>
@@ -1046,7 +1214,7 @@ export function AuthScreen({
                 className="flex w-full items-center justify-center gap-2 rounded-full bg-[#0A66FF] py-3 text-sm font-medium text-white hover:bg-[#0052D6] disabled:opacity-60"
               >
                 {loading && <Loader2 className="h-4 w-4 animate-spin" />}
-                <span>Gửi đơn kháng cáo</span>
+                <span>{tr('Gửi đơn kháng cáo', 'Submit appeal')}</span>
               </button>
 
               <button
@@ -1058,7 +1226,7 @@ export function AuthScreen({
                 }}
                 className="block w-full text-center text-sm font-medium text-[#4B5563] hover:text-[#111827] dark:text-slate-400"
               >
-                Quay lại đăng nhập
+                {tr('Quay lại đăng nhập', 'Back to sign in')}
               </button>
             </form>
           )}

@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import type { AppLanguage, PublicUser, ThemePreference } from '../shared/types';
 import { apiRequest } from '../lib/api';
+import { useLanguage } from '../lib/i18n';
 import {
   applyThemePreference,
   clearOnboardingDraft,
@@ -33,6 +34,7 @@ export function OnboardingWizard({
   onCompleted,
   onOpenTerms,
 }: OnboardingWizardProps) {
+  const { lang: globalLang, setLang: setGlobalLang } = useLanguage();
   const draft = readOnboardingDraft();
 
   const [step, setStep] = useState<1 | 2 | 3>(() => {
@@ -44,7 +46,8 @@ export function OnboardingWizard({
 
   const [language, setLanguage] = useState<AppLanguage | ''>(() => {
     if (draft?.language) return draft.language;
-    return user.onboarding.languageSelected ? user.preferences.language : '';
+    if (user.onboarding.languageSelected) return user.preferences.language;
+    return globalLang;
   });
 
   const [theme, setTheme] = useState<ThemePreference>(() => {
@@ -95,10 +98,17 @@ export function OnboardingWizard({
     setSaving(true);
     try {
       saveLanguagePreference(language);
+      setGlobalLang(language);
       await persistProgress({ language });
       setStep(2);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Không thể lưu ngôn ngữ.');
+      setError(
+        err instanceof Error
+          ? err.message
+          : language === 'en'
+            ? 'Unable to save language preference.'
+            : 'Không thể lưu ngôn ngữ.',
+      );
     } finally {
       setSaving(false);
     }
@@ -148,6 +158,7 @@ export function OnboardingWizard({
     }
     setSaving(true);
     try {
+      setGlobalLang(language);
       const updated = await persistProgress({
         language,
         theme,
@@ -157,7 +168,13 @@ export function OnboardingWizard({
       clearOnboardingDraft();
       onCompleted(updated);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Không thể hoàn tất thiết lập.');
+      setError(
+        err instanceof Error
+          ? err.message
+          : language === 'en'
+            ? 'Unable to complete setup.'
+            : 'Không thể hoàn tất thiết lập.',
+      );
     } finally {
       setSaving(false);
     }
@@ -200,19 +217,23 @@ export function OnboardingWizard({
           {step === 1 && (
             <div className="mt-6 space-y-5 animate-moon-fade">
               <div>
-                <p className="text-xs font-medium text-[#0A66FF]">Bước 1 · Bắt buộc</p>
+                <p className="text-xs font-medium text-[#0A66FF]">
+                  {isEn ? 'Step 1 · Required' : 'Bước 1 · Bắt buộc'}
+                </p>
                 <h1 className="mt-1 font-display text-2xl font-semibold tracking-tight text-[#111827] dark:text-white">
-                  Chọn ngôn ngữ hiển thị
+                  {isEn ? 'Choose display language' : 'Chọn ngôn ngữ hiển thị'}
                 </h1>
                 <p className="mt-1.5 text-sm text-[#6B7280] dark:text-slate-400">
-                  Xin chào {user.displayName}. Vui lòng chọn ngôn ngữ trước khi sử dụng Moon Studio.
+                  {isEn
+                    ? `Welcome ${user.displayName}. Please pick your preferred language before using Moon Studio.`
+                    : `Xin chào ${user.displayName}. Vui lòng chọn ngôn ngữ trước khi sử dụng Moon Studio.`}
                 </p>
               </div>
 
               <div className="grid gap-3">
                 {(
                   [
-                    { id: 'vi', label: 'Tiếng Việt', sub: 'Mặc định cho cộng đồng Việt Nam' },
+                    { id: 'vi', label: 'Tiếng Việt', sub: isEn ? 'Vietnamese interface' : 'Mặc định cho cộng đồng Việt Nam' },
                     { id: 'en', label: 'English', sub: 'International English interface' },
                   ] as const
                 ).map((opt) => {
@@ -223,6 +244,7 @@ export function OnboardingWizard({
                       type="button"
                       onClick={() => {
                         setLanguage(opt.id);
+                        setGlobalLang(opt.id);
                         setError(null);
                       }}
                       className={`flex items-center justify-between rounded-2xl border px-5 py-4 text-left transition-all ${
@@ -257,7 +279,7 @@ export function OnboardingWizard({
                   className="inline-flex items-center gap-2 rounded-full bg-[#0A66FF] px-6 py-2.5 text-sm font-medium text-white hover:bg-[#0052D6] disabled:opacity-60"
                 >
                   {saving && <Loader2 className="h-4 w-4 animate-spin" />}
-                  <span>Tiếp tục</span>
+                  <span>{isEn ? 'Continue' : 'Tiếp tục'}</span>
                   <ArrowRight className="h-4 w-4" />
                 </button>
               </div>

@@ -9,6 +9,8 @@ export function resolveRuntimeBinary(name: string): string {
   if (path.isAbsolute(name) && fs.existsSync(name)) return name;
   const localCandidate = path.join(RUNTIME_DIR, 'bin', name);
   if (fs.existsSync(localCandidate)) return localCandidate;
+  const nestedCandidate = path.join(RUNTIME_DIR, 'bin', 'bin', name);
+  if (fs.existsSync(nestedCandidate)) return nestedCandidate;
   return name;
 }
 

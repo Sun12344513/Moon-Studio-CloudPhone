@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Mail, MessageSquare, Send } from 'lucide-react';
 import type { PublicUser, SupportTicket } from '../shared/types';
 import { apiRequest } from '../lib/api';
+import { useLanguage } from '../lib/i18n';
 
 interface SupportViewProps {
   user: PublicUser;
@@ -23,15 +24,22 @@ export function SupportView({
   prefillVmDisplayId,
   onClearPrefill,
 }: SupportViewProps) {
+  const { isEn, tr } = useLanguage();
   const [tickets, setTickets] = useState<SupportTicket[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [vmDisplayId, setVmDisplayId] = useState(prefillVmDisplayId || '');
   const [subject, setSubject] = useState(
-    prefillVmDisplayId ? `Hỗ trợ lỗi khởi động CloudPhone ${prefillVmDisplayId}` : '',
+    prefillVmDisplayId
+      ? isEn
+        ? `CloudPhone startup issue ${prefillVmDisplayId}`
+        : `Hỗ trợ lỗi khởi động CloudPhone ${prefillVmDisplayId}`
+      : '',
   );
   const [body, setBody] = useState(
     prefillVmDisplayId
-      ? `Xin chào đội ngũ Moon Studio,\n\nMáy ảo "${prefillVmDisplayId}" của tôi gặp lỗi và không thể khởi động (mã lỗi MS-VM-001). Nhờ hỗ trợ kiểm tra.`
+      ? isEn
+        ? `Hello Moon Studio team,\n\nMy CloudPhone "${prefillVmDisplayId}" failed to start (code MS-VM-001). Please help check it.`
+        : `Xin chào đội ngũ Moon Studio,\n\nMáy ảo "${prefillVmDisplayId}" của tôi gặp lỗi và không thể khởi động (mã lỗi MS-VM-001). Nhờ hỗ trợ kiểm tra.`
       : '',
   );
   const [replyText, setReplyText] = useState('');
@@ -41,13 +49,19 @@ export function SupportView({
   useEffect(() => {
     if (prefillVmDisplayId) {
       setVmDisplayId(prefillVmDisplayId);
-      setSubject(`Hỗ trợ lỗi khởi động CloudPhone ${prefillVmDisplayId}`);
+      setSubject(
+        isEn
+          ? `CloudPhone startup issue ${prefillVmDisplayId}`
+          : `Hỗ trợ lỗi khởi động CloudPhone ${prefillVmDisplayId}`,
+      );
       setBody(
-        `Xin chào đội ngũ Moon Studio,\n\nMáy ảo "${prefillVmDisplayId}" của tôi gặp lỗi và không thể khởi động (mã lỗi MS-VM-001). Nhờ hỗ trợ kiểm tra.`,
+        isEn
+          ? `Hello Moon Studio team,\n\nMy CloudPhone "${prefillVmDisplayId}" failed to start (code MS-VM-001). Please help check it.`
+          : `Xin chào đội ngũ Moon Studio,\n\nMáy ảo "${prefillVmDisplayId}" của tôi gặp lỗi và không thể khởi động (mã lỗi MS-VM-001). Nhờ hỗ trợ kiểm tra.`,
       );
       onClearPrefill?.();
     }
-  }, [prefillVmDisplayId, onClearPrefill]);
+  }, [prefillVmDisplayId, onClearPrefill, isEn]);
 
   const loadTickets = useCallback(async () => {
     const res = await apiRequest<{ tickets: SupportTicket[] }>('/api/tickets');
@@ -80,13 +94,15 @@ export function SupportView({
       setSelectedId(res.ticket.id);
       setFeedback({
         kind: 'ok',
-        text: `Đã tạo ticket ${res.ticket.code}. Admin sẽ nhận được thông báo ngay.`,
+        text: isEn
+          ? `Created ticket ${res.ticket.code}. Admin has been notified.`
+          : `Đã tạo ticket ${res.ticket.code}. Admin sẽ nhận được thông báo ngay.`,
       });
       await loadTickets();
     } catch (err) {
       setFeedback({
         kind: 'err',
-        text: err instanceof Error ? err.message : 'Không thể gửi ticket.',
+        text: err instanceof Error ? err.message : tr('Không thể gửi ticket.', 'Unable to submit ticket.'),
       });
     } finally {
       setSubmitting(false);
@@ -106,7 +122,7 @@ export function SupportView({
     } catch (err) {
       setFeedback({
         kind: 'err',
-        text: err instanceof Error ? err.message : 'Không thể gửi phản hồi.',
+        text: err instanceof Error ? err.message : tr('Không thể gửi phản hồi.', 'Unable to send reply.'),
       });
     }
   };
@@ -117,19 +133,21 @@ export function SupportView({
     <div className="space-y-8 animate-moon-fade">
       <div>
         <h1 className="font-display text-3xl font-semibold tracking-tight text-[#111827] dark:text-white">
-          Hỗ trợ Moon Studio
+          {tr('Hỗ trợ Moon Studio', 'Moon Studio Support')}
         </h1>
         <p className="mt-1 text-sm text-[#6B7280] dark:text-slate-400">
-          Gửi yêu cầu trực tiếp qua Support Ticket hoặc liên hệ email hỗ trợ.
+          {tr(
+            'Gửi yêu cầu trực tiếp qua Support Ticket hoặc liên hệ email hỗ trợ.',
+            'Submit a Support Ticket directly or reach us via email.',
+          )}
         </p>
       </div>
 
       <div className="grid gap-6 lg:grid-cols-12">
-        {/* Create Ticket + Email info */}
         <div className="space-y-6 lg:col-span-5">
           <form onSubmit={handleCreate} className="moon-card space-y-4 rounded-[24px] p-6">
             <h2 className="font-display text-lg font-semibold text-[#111827] dark:text-white">
-              Tạo Support Ticket mới
+              {tr('Tạo Support Ticket mới', 'New Support Ticket')}
             </h2>
 
             {feedback && (
@@ -147,7 +165,7 @@ export function SupportView({
 
             <div>
               <label htmlFor="ticket-vm-id" className="block text-xs font-medium text-[#374151] dark:text-slate-300">
-                Mã CloudPhone (tùy chọn)
+                {tr('Mã CloudPhone (tùy chọn)', 'CloudPhone ID (optional)')}
               </label>
               <input
                 id="ticket-vm-id"
@@ -162,28 +180,28 @@ export function SupportView({
 
             <div>
               <label htmlFor="ticket-subject" className="block text-xs font-medium text-[#374151] dark:text-slate-300">
-                Tiêu đề
+                {tr('Tiêu đề', 'Subject')}
               </label>
               <input
                 id="ticket-subject"
                 type="text"
                 value={subject}
                 onChange={(e) => setSubject(e.target.value)}
-                placeholder="Ví dụ: Cần hỗ trợ cấu hình Android 15"
+                placeholder={tr('Ví dụ: Cần hỗ trợ cấu hình Android 15', 'e.g., Need help with Android 15 setup')}
                 className="mt-1.5 w-full rounded-xl border border-black/[0.12] bg-[#FAFAFB] px-3.5 py-2.5 text-sm text-[#111827] focus:border-[#0A66FF] focus:bg-white focus:outline-none dark:border-white/10 dark:bg-white/[0.04] dark:text-white dark:focus:bg-[#0F172A]"
               />
             </div>
 
             <div>
               <label htmlFor="ticket-body" className="block text-xs font-medium text-[#374151] dark:text-slate-300">
-                Nội dung chi tiết
+                {tr('Nội dung chi tiết', 'Details')}
               </label>
               <textarea
                 id="ticket-body"
                 rows={4}
                 value={body}
                 onChange={(e) => setBody(e.target.value)}
-                placeholder="Mô tả vấn đề bạn đang gặp phải..."
+                placeholder={tr('Mô tả vấn đề bạn đang gặp phải...', 'Describe the issue you are experiencing...')}
                 className="mt-1.5 w-full rounded-xl border border-black/[0.12] bg-[#FAFAFB] px-3.5 py-2.5 text-sm text-[#111827] focus:border-[#0A66FF] focus:bg-white focus:outline-none dark:border-white/10 dark:bg-white/[0.04] dark:text-white dark:focus:bg-[#0F172A]"
               />
             </div>
@@ -194,40 +212,43 @@ export function SupportView({
               className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-[#0A66FF] py-2.5 text-sm font-medium text-white hover:bg-[#0052D6] disabled:opacity-60"
             >
               <Send className="h-4 w-4" />
-              <span>Gửi Support Ticket</span>
+              <span>{tr('Gửi Support Ticket', 'Submit Support Ticket')}</span>
             </button>
           </form>
 
-          {/* Email Support Card */}
           <div className="moon-card rounded-[24px] p-6">
             <div className="flex items-start gap-3">
               <Mail className="mt-0.5 h-5 w-5 shrink-0 text-[#0A66FF]" aria-hidden="true" />
               <div>
                 <h2 className="font-display text-base font-semibold text-[#111827] dark:text-white">
-                  Hỗ trợ qua Email
+                  {tr('Hỗ trợ qua Email', 'Email Support')}
                 </h2>
                 <p className="mt-1 font-mono text-sm text-[#111827] dark:text-slate-200">{supportEmail}</p>
                 <p className="mt-2.5 text-xs leading-relaxed text-[#6B7280] dark:text-slate-400">
-                  Thời gian phản hồi dự kiến: thông thường khoảng <strong>7–30 ngày</strong> tùy
-                  thời điểm và khối lượng yêu cầu. Trong một số trường hợp, thời gian phản hồi có
-                  thể kéo dài đến <strong>3 tháng</strong>. Đây là thời gian dự kiến, không phải
-                  cam kết phản hồi cố định.
+                  {isEn ? (
+                    <>
+                      Estimated reply time: typically <strong>7–30 days</strong> depending on request volume. In some cases it may take up to <strong>3 months</strong>. This is an estimate, not a guaranteed SLA.
+                    </>
+                  ) : (
+                    <>
+                      Thời gian phản hồi dự kiến: thông thường khoảng <strong>7–30 ngày</strong> tùy thời điểm và khối lượng yêu cầu. Trong một số trường hợp, thời gian phản hồi có thể kéo dài đến <strong>3 tháng</strong>. Đây là thời gian dự kiến, không phải cam kết phản hồi cố định.
+                    </>
+                  )}
                 </p>
               </div>
             </div>
           </div>
         </div>
 
-        {/* Ticket List & Thread */}
         <div className="moon-card flex flex-col rounded-[24px] p-6 lg:col-span-7">
           <h2 className="font-display text-lg font-semibold text-[#111827] dark:text-white">
-            Lịch sử ticket ({tickets.length})
+            {tr(`Lịch sử ticket (${tickets.length})`, `Ticket History (${tickets.length})`)}
           </h2>
 
           {tickets.length === 0 ? (
             <div className="flex flex-1 flex-col items-center justify-center py-14 text-center text-[#6B7280] dark:text-slate-400">
               <MessageSquare className="h-8 w-8 text-[#9CA3AF]" aria-hidden="true" />
-              <p className="mt-3 text-sm">Bạn chưa có yêu cầu hỗ trợ nào.</p>
+              <p className="mt-3 text-sm">{tr('Bạn chưa có yêu cầu hỗ trợ nào.', 'You have no support tickets yet.')}</p>
             </div>
           ) : (
             <div className="mt-4 grid flex-1 gap-5 md:grid-cols-12">
@@ -304,21 +325,21 @@ export function SupportView({
                           type="text"
                           value={replyText}
                           onChange={(e) => setReplyText(e.target.value)}
-                          placeholder="Nhập phản hồi..."
+                          placeholder={tr('Nhập phản hồi...', 'Write a reply...')}
                           className="flex-1 rounded-xl border border-black/[0.12] bg-white px-3 py-2 text-sm text-[#111827] dark:border-white/10 dark:bg-[#0F172A] dark:text-white"
                         />
                         <button
                           type="submit"
                           className="rounded-full bg-[#111827] px-4 py-2 text-xs font-medium text-white dark:bg-[#0A66FF]"
                         >
-                          Gửi
+                          {tr('Gửi', 'Send')}
                         </button>
                       </form>
                     )}
                   </>
                 ) : (
                   <p className="m-auto text-sm text-[#6B7280] dark:text-slate-400">
-                    Chọn một ticket để xem chi tiết.
+                    {tr('Chọn một ticket để xem chi tiết.', 'Select a ticket to view details.')}
                   </p>
                 )}
               </div>
