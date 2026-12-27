@@ -51,6 +51,14 @@
       "createdAt": "2026-12-27T12:27:54.706Z",
       "lastActiveAt": "2026-12-27T12:28:09.788Z",
       "userAgent": "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36"
+    },
+    {
+      "id": "ses_5d5b23af-7f3",
+      "tokenHash": "95330cb46ae048f55046984ed3c1eeaab49f26386d88fbb57e89a4510502c56c",
+      "userId": "usr_admin_ea249988",
+      "createdAt": "2026-12-27T15:07:38.511Z",
+      "lastActiveAt": "2026-12-27T15:07:41.446Z",
+      "userAgent": "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36"
     }
   ],
   "pushDevices": [],
@@ -384,7 +392,18 @@
   "networkHistory": [],
   "abuseIncidents": [],
   "appeals": [],
-  "adminAuditLogs": [],
+  "adminAuditLogs": [
+    {
+      "id": "aud_5ef97916-699",
+      "timestamp": "2026-12-27T15:07:42.234Z",
+      "actorId": "usr_admin_ea249988",
+      "actorUsername": "MoonAdmin",
+      "action": "qemu_setup.start",
+      "targetType": "system",
+      "targetId": "qemu-environment",
+      "detail": "Khởi chạy kiểm tra và thiết lập tự động môi trường QEMU (9 bước)."
+    }
+  ],
   "adminConfig": {
     "claimed": true,
     "claimedEmail": "thienan291006@gmail.com",

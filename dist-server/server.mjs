@@ -7,7 +7,6 @@ import path8 from "node:path";
 import cookieParser from "cookie-parser";
 import express from "express";
 import multer from "multer";
-import { createServer as createViteServer } from "vite";
 
 // src/shared/validation.ts
 var GMAIL_REGEX = /^[a-zA-Z0-9._%+-]+@gmail\.com$/;
@@ -980,6 +979,8 @@ function resolveRuntimeBinary(name) {
   if (path3.isAbsolute(name) && fs3.existsSync(name)) return name;
   const localCandidate = path3.join(RUNTIME_DIR, "bin", name);
   if (fs3.existsSync(localCandidate)) return localCandidate;
+  const nestedCandidate = path3.join(RUNTIME_DIR, "bin", "bin", name);
+  if (fs3.existsSync(nestedCandidate)) return nestedCandidate;
   return name;
 }
 function isLikelyValidDiskImageFile(filePath) {
@@ -3810,6 +3811,46 @@ function computeSetupProgressPercent(steps, bytesDownloaded, totalBytes) {
   }
   return Math.min(100, Math.round(score / steps.length * 100));
 }
+var DEFAULT_STATIC_QEMU_RELEASES = {
+  "linux-x64": [
+    {
+      label: "qemu-system-x86_64",
+      url: "https://github.com/hermeticbuild/qemu-prebuilt/releases/download/11.0.0.1/qemu-system-bin-linux-amd64-x86_64-softmmu-11.0.0.1.tar.gz",
+      sha256: "31399af8d874176f104679c6aae8c8741bcd86283dbc8de1fce8a140f67f1448",
+      extractInto: "runtime"
+    },
+    {
+      label: "qemu-img",
+      url: "https://github.com/hermeticbuild/qemu-prebuilt/releases/download/11.0.0.1/qemu-img-linux-amd64-11.0.0.1.tar.gz",
+      sha256: "4cab6e3f186ec6c500dd340f84b794f8320e3d58a2b2b9d2f835416589279d3e",
+      extractInto: "runtime"
+    },
+    {
+      label: "qemu-system-data",
+      url: "https://github.com/hermeticbuild/qemu-prebuilt/releases/download/11.0.0.1/qemu-system-data-linux-amd64-11.0.0.1.tar.gz",
+      sha256: "27e5a04a32d56783ebf8277140ec52304dd2376f97a1c01c36982bd228f37cfc",
+      extractInto: "runtime"
+    }
+  ],
+  "linux-arm64": [
+    {
+      label: "qemu-system-aarch64",
+      url: "https://github.com/hermeticbuild/qemu-prebuilt/releases/download/11.0.0.1/qemu-system-bin-linux-arm64-aarch64-softmmu-11.0.0.1.tar.gz",
+      sha256: "ca1a93bc07a7186c715c051213ec08560c0be7d90ad284e44fd07dd78bcf0e59",
+      extractInto: "runtime"
+    },
+    {
+      label: "qemu-system-data",
+      url: "https://github.com/hermeticbuild/qemu-prebuilt/releases/download/11.0.0.1/qemu-system-data-linux-arm64-11.0.0.1.tar.gz",
+      sha256: "3eea2ce51ff7f2d7848d54a32dac0897dc3b75695e178dae01723af9c60c5299",
+      extractInto: "runtime"
+    }
+  ]
+};
+function resolveDefaultStaticQemuSource(platform = os2.platform(), arch = os2.arch()) {
+  const key = `${platform}-${arch}`;
+  return DEFAULT_STATIC_QEMU_RELEASES[key] || null;
+}
 function isSafeDownloadUrl(rawUrl) {
   try {
     const parsed = new URL(rawUrl);
@@ -3840,6 +3881,63 @@ async function verifySha256IfProvided(filePath, expectedSha256) {
       ok: false,
       actual,
       error: `Ki\u1EC3m tra checksum SHA-256 th\u1EA5t b\u1EA1i (mong \u0111\u1EE3i ${expected.slice(0, 12)}..., th\u1EF1c t\u1EBF ${actual.slice(0, 12)}...).`
+    };
+  }
+  return { ok: true, actual };
+}
+var OFFICIAL_ANDROID_SYS_IMG_MANIFEST_URL = "https://dl.google.com/android/repository/sys-img/android/sys-img2-3.xml";
+var OFFICIAL_ANDROID_SYS_IMG_BASE_URL = "https://dl.google.com/android/repository/sys-img/android/";
+function parseOfficialAndroid15Manifest(xml, baseUrl = OFFICIAL_ANDROID_SYS_IMG_BASE_URL, preferredAbi = os2.arch() === "arm64" ? "arm64-v8a" : "x86_64") {
+  if (!xml || !isSafeDownloadUrl(baseUrl)) return null;
+  const blockRegex = /<remotePackage\s+path="system-images;android-35;default;([^"]+)"[^>]*>([\s\S]*?)<\/remotePackage>/gi;
+  let match;
+  while ((match = blockRegex.exec(xml)) !== null) {
+    const abi = match[1].trim();
+    if (abi !== preferredAbi) continue;
+    const body = match[2];
+    const urlMatch = /<url>([^<]+\.zip)<\/url>/i.exec(body);
+    const sizeMatch = /<size>(\d+)<\/size>/i.exec(body);
+    const sha1Match = /<checksum\s+type="sha1">([a-f0-9]{40})<\/checksum>/i.exec(body);
+    const nameMatch = /<display-name>([^<]+)<\/display-name>/i.exec(body);
+    if (!urlMatch || !sizeMatch || !sha1Match) continue;
+    const rawFile = urlMatch[1].trim();
+    if (!/^[a-zA-Z0-9._-]+\.zip$/.test(rawFile)) continue;
+    const resolvedUrl = new URL(rawFile, baseUrl).toString();
+    if (!isSafeDownloadUrl(resolvedUrl)) continue;
+    const sizeBytes = Number(sizeMatch[1]);
+    if (!Number.isFinite(sizeBytes) || sizeBytes < 1024 * 1024) continue;
+    return {
+      apiLevel: 35,
+      abi,
+      url: resolvedUrl,
+      sizeBytes,
+      sha1: sha1Match[1].toLowerCase(),
+      displayName: (nameMatch?.[1] || `Android 15 (${abi})`).trim()
+    };
+  }
+  return null;
+}
+async function computeFileSha1(filePath) {
+  return new Promise((resolve, reject) => {
+    const hash = crypto6.createHash("sha1");
+    const stream = fs7.createReadStream(filePath);
+    stream.on("data", (chunk) => hash.update(chunk));
+    stream.on("end", () => resolve(hash.digest("hex").toLowerCase()));
+    stream.on("error", reject);
+  });
+}
+async function verifySha1IfProvided(filePath, expectedSha1) {
+  const actual = await computeFileSha1(filePath);
+  const expected = expectedSha1?.trim().toLowerCase();
+  if (!expected) return { ok: true, actual };
+  if (!/^[a-f0-9]{40}$/.test(expected)) {
+    return { ok: false, actual, error: "Checksum SHA-1 c\u1EA5u h\xECnh kh\xF4ng \u0111\xFAng \u0111\u1ECBnh d\u1EA1ng (40 k\xFD t\u1EF1 hex)." };
+  }
+  if (actual !== expected) {
+    return {
+      ok: false,
+      actual,
+      error: `Ki\u1EC3m tra checksum SHA-1 th\u1EA5t b\u1EA1i (mong \u0111\u1EE3i ${expected.slice(0, 12)}..., th\u1EF1c t\u1EBF ${actual.slice(0, 12)}...).`
     };
   }
   return { ok: true, actual };
@@ -3969,7 +4067,7 @@ function sanitizeSetupStateForRole(state, isAdmin) {
     recommendedCommand: null,
     adminDetails: null,
     hostingGuidance: null,
-    lastError: state.phase === "Installation Failed" ? "CloudPhone runtime is still being prepared on this server. Your dashboard, accounts, docs, and settings remain fully available." : null,
+    lastError: state.phase === "Installation Failed" || state.phase === "Waiting for Android Image" ? "CloudPhone runtime is still being prepared on this server. Your dashboard, accounts, docs, and settings remain fully available." : null,
     tcgNotice: state.phase === "Ready" && !state.kvmAvailable ? "Running in standard software compatibility mode (TCG)." : null,
     steps: clonedSteps,
     logs: []
@@ -4091,6 +4189,7 @@ var QemuInstaller = class {
     if (opts.qemuInstalled && opts.imageFound) return "already-installed";
     if (opts.pm && opts.hasPrivileges) return "system-package-manager";
     if (opts.qemuBinaryUrl && isSafeDownloadUrl(opts.qemuBinaryUrl)) return "user-space-binary";
+    if (resolveDefaultStaticQemuSource(os2.platform(), os2.arch())) return "user-space-binary";
     if (opts.qemuInstalled) return "already-installed";
     return "unsupported";
   }
@@ -4130,7 +4229,7 @@ var QemuInstaller = class {
       pm: pmInfo.pm,
       qemuBinaryUrl
     });
-    this.state.canManualDownloadQemu = !qemuInstalled && Boolean(qemuBinaryUrl && isSafeDownloadUrl(qemuBinaryUrl));
+    this.state.canManualDownloadQemu = !qemuInstalled && (Boolean(qemuBinaryUrl && isSafeDownloadUrl(qemuBinaryUrl)) || Boolean(resolveDefaultStaticQemuSource(caps.platform, caps.arch)));
     this.state.tcgNotice = caps.tcgAvailable && !caps.kvmAvailable ? "Kh\xF4ng c\xF3 /dev/kvm \u2014 CloudPhone s\u1EBD ch\u1EA1y b\u1EB1ng m\xF4 ph\u1ECFng ph\u1EA7n m\u1EC1m QEMU TCG (NO KVM)." : !caps.kvmAvailable ? "M\xF4i tr\u01B0\u1EDDng kh\xF4ng y\xEAu c\u1EA7u /dev/kvm. Khi QEMU s\u1EB5n s\xE0ng, h\u1EC7 th\u1ED1ng s\u1EBD \u01B0u ti\xEAn ch\u1EBF \u0111\u1ED9 TCG (NO KVM)." : null;
     if (caps.externalWorkerConfigured || qemuInstalled && imageIntegrityOk && caps.dataDirWritable) {
       this.state.phase = "Ready";
@@ -4295,6 +4394,38 @@ var QemuInstaller = class {
       clearTimeout(timer);
     }
   }
+  async downloadWithCurlOrFetch(url, destPath, componentLabel, expectedSha256) {
+    if (!isSafeDownloadUrl(url)) {
+      return {
+        ok: false,
+        error: `URL t\u1EA3i ${componentLabel} ph\u1EA3i d\xF9ng HTTPS v\xE0 tr\u1ECF t\u1EDBi m\xE1y ch\u1EE7 c\xF4ng khai h\u1EE3p l\u1EC7.`
+      };
+    }
+    const curlCheck = await runExec("which", ["curl"], 3e3);
+    if (curlCheck.ok) {
+      ensureRuntimeDirs();
+      const partPath = `${destPath}.part`;
+      this.state.currentComponent = `${componentLabel} (curl)`;
+      this.pushLog("info", `D\xF9ng curl t\u1EA3i ${componentLabel} (kh\xF4ng c\u1EA7n root/sudo): ${url}`);
+      const curlRes = await runExec(
+        "curl",
+        ["-fsSL", "--retry", "3", "--retry-delay", "2", "-C", "-", "-o", partPath, url],
+        5 * 60 * 1e3
+      );
+      if (curlRes.ok && fs7.existsSync(partPath)) {
+        const verify = await verifySha256IfProvided(partPath, expectedSha256);
+        if (!verify.ok) {
+          fs7.rmSync(partPath, { force: true });
+          return { ok: false, error: verify.error };
+        }
+        fs7.renameSync(partPath, destPath);
+        this.pushLog("info", `curl t\u1EA3i & x\xE1c minh th\xE0nh c\xF4ng ${componentLabel} (SHA-256: ${verify.actual.slice(0, 12)}...).`);
+        return { ok: true, sha256: verify.actual };
+      }
+      this.pushLog("warn", `curl fallback g\u1EB7p l\u1ED7i (${curlRes.stderr || `exit=${curlRes.code}`}) \u2014 chuy\u1EC3n sang fetch.`);
+    }
+    return this.downloadFileWithProgress(url, destPath, componentLabel, expectedSha256);
+  }
   async runSetupPipeline(options = {}) {
     try {
       ensureRuntimeDirs();
@@ -4322,7 +4453,7 @@ var QemuInstaller = class {
       this.state.hasPrivileges = privs;
       this.state.runtimeDir = RUNTIME_DIR;
       this.state.recommendedCommand = pmInfo.displayCmd;
-      this.state.canManualDownloadQemu = !this.state.qemuInstalled && Boolean(qemuBinaryUrl && isSafeDownloadUrl(qemuBinaryUrl));
+      this.state.canManualDownloadQemu = !this.state.qemuInstalled && (Boolean(qemuBinaryUrl && isSafeDownloadUrl(qemuBinaryUrl)) || Boolean(resolveDefaultStaticQemuSource(caps.platform, caps.arch)));
       this.state.installStrategy = this.resolveStrategy({
         externalWorker: caps.externalWorkerConfigured,
         qemuInstalled: this.state.qemuInstalled,
@@ -4497,12 +4628,63 @@ var QemuInstaller = class {
         this.savePersistedMeta({ qemuSha256: dl.sha256 || null });
         this.setStep("installing_qemu", "completed", "Installed in server runtime directory");
         this.pushLog("info", `\u0110\xE3 c\xE0i \u0111\u1EB7t QEMU user-space v\xE0o ${RUNTIME_BIN_DIR}.`);
+      } else if (!this.state.qemuInstalled && resolveDefaultStaticQemuSource(caps.platform, caps.arch)) {
+        const assets = resolveDefaultStaticQemuSource(caps.platform, caps.arch);
+        this.setStep("downloading_qemu", "running", "Downloading static QEMU via curl (no root/sudo required)");
+        this.setPhase("Downloading QEMU", "Static QEMU (curl)");
+        this.pushLog("info", "Kh\xF4ng c\xF3 root/sudo \u2014 t\u1EF1 \u0111\u1ED9ng d\xF9ng curl t\u1EA3i b\u1EA3n QEMU static ch\xEDnh th\u1EE9c v\xE0o th\u01B0 m\u1EE5c runtime user-space.");
+        const downloadedArchives = [];
+        for (const asset of assets) {
+          const archivePath = path7.join(RUNTIME_DIR, `${asset.label}.tar.gz`);
+          const dl = await this.downloadWithCurlOrFetch(asset.url, archivePath, asset.label, asset.sha256);
+          if (!dl.ok) {
+            this.state.lastError = dl.error || `T\u1EA3i ${asset.label} b\u1EB1ng curl th\u1EA5t b\u1EA1i.`;
+            this.state.adminDetails = this.state.lastError;
+            this.state.hostingGuidance = DOCKER_GUIDANCE;
+            this.setStep("downloading_qemu", "failed", `curl download failed for ${asset.label}`);
+            this.pushLog("error", this.state.lastError);
+            this.setPhase("Installation Failed");
+            return;
+          }
+          downloadedArchives.push({ asset, file: archivePath, sha256: dl.sha256 });
+        }
+        this.setStep("downloading_qemu", "completed", `Downloaded ${downloadedArchives.length} verified archives via curl`);
+        this.setStep("installing_qemu", "running", "Extracting static QEMU into user-space runtime");
+        this.setPhase("Installing QEMU", "Extracting QEMU (user-space)");
+        for (const { asset, file } of downloadedArchives) {
+          const targetDir = asset.extractInto === "bin" ? RUNTIME_BIN_DIR : RUNTIME_DIR;
+          fs7.mkdirSync(targetDir, { recursive: true });
+          const ex = await runExec("tar", ["-xzf", file, "-C", targetDir], 12e4);
+          if (!ex.ok) {
+            this.state.lastError = `Gi\u1EA3i n\xE9n ${asset.label} th\u1EA5t b\u1EA1i.`;
+            this.state.adminDetails = ex.stderr || `exit=${ex.code}`;
+            this.state.hostingGuidance = DOCKER_GUIDANCE;
+            this.setStep("installing_qemu", "failed", `Failed extracting ${asset.label}`);
+            this.pushLog("error", this.state.adminDetails);
+            this.setPhase("Installation Failed");
+            return;
+          }
+          fs7.rmSync(file, { force: true });
+        }
+        if (fs7.existsSync(RUNTIME_BIN_DIR)) {
+          for (const entry of fs7.readdirSync(RUNTIME_BIN_DIR)) {
+            if (/qemu|adb/i.test(entry)) {
+              try {
+                fs7.chmodSync(path7.join(RUNTIME_BIN_DIR, entry), 493);
+              } catch {
+              }
+            }
+          }
+        }
+        this.savePersistedMeta({ qemuSha256: downloadedArchives[0]?.sha256 || null });
+        this.setStep("installing_qemu", "completed", "Installed static QEMU via curl (no root needed)");
+        this.pushLog("info", `\u0110\xE3 c\xE0i \u0111\u1EB7t QEMU static user-space v\xE0o ${RUNTIME_BIN_DIR} b\u1EB1ng curl (kh\xF4ng c\u1EA7n sudo/root).`);
       } else if (!this.state.qemuInstalled) {
         this.state.hostingLimitDetected = true;
-        this.state.lastError = "Hosting hi\u1EC7n t\u1EA1i kh\xF4ng c\xF3 quy\u1EC1n root/Docker \u0111\u1EC3 t\u1EF1 c\xE0i QEMU. H\xE3y tri\u1EC3n khai b\u1EB1ng Dockerfile (\u0111\xE3 c\xE0i s\u1EB5n QEMU TCG) \u0111\u1EC3 ch\u1EA1y m\xE1y \u1EA3o th\u1EADt.";
-        this.state.adminDetails = `Host ${caps.platform}/${caps.arch} kh\xF4ng c\xF3 quy\u1EC1n root/sudo, Docker daemon kh\xF4ng ch\u1EA1y v\xE0 ch\u01B0a c\xF3 binary QEMU s\u1EB5n.`;
+        this.state.lastError = "Hosting hi\u1EC7n t\u1EA1i kh\xF4ng c\xF3 quy\u1EC1n root/Docker v\xE0 ch\u01B0a c\xF3 g\xF3i QEMU static ph\xF9 h\u1EE3p cho ki\u1EBFn tr\xFAc m\xE1y ch\u1EE7.";
+        this.state.adminDetails = `Host ${caps.platform}/${caps.arch} kh\xF4ng c\xF3 quy\u1EC1n root/sudo, Docker daemon kh\xF4ng ch\u1EA1y v\xE0 kh\xF4ng c\xF3 b\u1EA3n static QEMU t\u01B0\u01A1ng \u1EE9ng.`;
         this.state.hostingGuidance = DOCKER_GUIDANCE;
-        this.setStep("downloading_qemu", "skipped", "No preconfigured binary source on restricted host");
+        this.setStep("downloading_qemu", "skipped", "No compatible static QEMU archive for this platform");
         this.setStep("installing_qemu", "failed", "Host restricts package installation (use Docker image)");
         this.pushLog("error", this.state.lastError);
         this.setPhase("Installation Failed");
@@ -4579,13 +4761,83 @@ var QemuInstaller = class {
         this.state.imageIntegrityOk = true;
         this.setStep("downloading_android_image", "completed", "Downloaded and verified");
         this.savePersistedMeta({ imageSha256: dl.sha256 || null });
+      } else if (options.downloadOfficialImage) {
+        this.setStep("downloading_android_image", "running", "Resolving official Android 15 AOSP manifest");
+        this.setPhase("Downloading Android Image", "Google SDK Android 15 (AOSP)");
+        try {
+          const manifestResp = await fetch(OFFICIAL_ANDROID_SYS_IMG_MANIFEST_URL, {
+            method: "GET",
+            headers: { "User-Agent": "MoonStudio-CloudPhone/2.0" }
+          });
+          if (!manifestResp.ok) {
+            throw new Error(`HTTP ${manifestResp.status} khi \u0111\u1ECDc manifest Google Android SDK.`);
+          }
+          const manifestXml = await manifestResp.text();
+          const preferredAbi = caps.arch === "arm64" ? "arm64-v8a" : "x86_64";
+          const asset = parseOfficialAndroid15Manifest(
+            manifestXml,
+            OFFICIAL_ANDROID_SYS_IMG_BASE_URL,
+            preferredAbi
+          );
+          if (!asset) {
+            throw new Error(`Kh\xF4ng t\xECm th\u1EA5y g\xF3i Android 15 (API 35, ${preferredAbi}) h\u1EE3p l\u1EC7 trong manifest Google.`);
+          }
+          this.pushLog(
+            "info",
+            `\u0110\xE3 x\xE1c \u0111\u1ECBnh ngu\u1ED3n ch\xEDnh th\u1EE9c: ${asset.displayName} (${(asset.sizeBytes / (1024 * 1024)).toFixed(1)} MB, SHA-1: ${asset.sha1.slice(0, 12)}...).`
+          );
+          const zipPath = path7.join(IMAGES_DIR, `android-35-${asset.abi}.zip`);
+          this.setStep(
+            "downloading_android_image",
+            "running",
+            `Downloading ${asset.displayName} via curl (${(asset.sizeBytes / (1024 * 1024)).toFixed(0)} MB)`
+          );
+          const dl = await this.downloadWithCurlOrFetch(asset.url, zipPath, asset.displayName);
+          if (!dl.ok) {
+            throw new Error(dl.error || "T\u1EA3i g\xF3i Android 15 th\u1EA5t b\u1EA1i.");
+          }
+          const sha1Check = await verifySha1IfProvided(zipPath, asset.sha1);
+          if (!sha1Check.ok) {
+            fs7.rmSync(zipPath, { force: true });
+            throw new Error(sha1Check.error || "X\xE1c minh SHA-1 th\u1EA5t b\u1EA1i.");
+          }
+          this.pushLog("info", `X\xE1c minh SHA-1 th\xE0nh c\xF4ng (${sha1Check.actual.slice(0, 12)}...). \u0110ang gi\u1EA3i n\xE9n...`);
+          const extractDir = path7.join(IMAGES_DIR, `android-35-${asset.abi}`);
+          fs7.mkdirSync(extractDir, { recursive: true });
+          const ex = await runExec("unzip", ["-o", zipPath, "-d", extractDir], 10 * 60 * 1e3);
+          if (!ex.ok) {
+            throw new Error(`Gi\u1EA3i n\xE9n Android 15 image th\u1EA5t b\u1EA1i: ${ex.stderr || `exit=${ex.code}`}`);
+          }
+          const candidateSys = path7.join(extractDir, asset.abi, "system.img");
+          const targetSys = path7.join(IMAGES_DIR, "android-15-system.img");
+          if (fs7.existsSync(candidateSys)) {
+            fs7.copyFileSync(candidateSys, targetSys);
+          }
+          fs7.rmSync(zipPath, { force: true });
+          const postCaps = probeHostCapabilities();
+          const postImages = postCaps.androidImagesFound.filter(isLikelyValidDiskImageFile);
+          if (postImages.length === 0) {
+            throw new Error("Kh\xF4ng t\xECm th\u1EA5y t\u1EC7p system.img h\u1EE3p l\u1EC7 sau khi gi\u1EA3i n\xE9n.");
+          }
+          this.state.imageFound = true;
+          this.state.imageIntegrityOk = true;
+          this.setStep("downloading_android_image", "completed", `Verified ${path7.basename(postImages[0])}`);
+          this.savePersistedMeta({ imageSha256: dl.sha256 || null });
+        } catch (err) {
+          this.state.lastError = err instanceof Error ? err.message : "T\u1EA3i Android 15 image ch\xEDnh th\u1EE9c th\u1EA5t b\u1EA1i.";
+          this.state.adminDetails = this.state.lastError;
+          this.setStep("downloading_android_image", "failed", "Official image download failed");
+          this.pushLog("error", this.state.lastError);
+          this.setPhase("Installation Failed");
+          return;
+        }
       } else {
-        this.state.lastError = "QEMU \u0111\xE3 s\u1EB5n s\xE0ng nh\u01B0ng ch\u01B0a c\xF3 t\u1EC7p Android 15 AOSP image (.img/.qcow2).";
-        this.state.adminDetails = `H\xE3y ch\xE9p t\u1EC7p .img/.qcow2 h\u1EE3p l\u1EC7 v\xE0o th\u01B0 m\u1EE5c l\u01B0u tr\u1EEF l\xE2u d\xE0i (${IMAGES_DIR}) r\u1ED3i nh\u1EA5n Retry Installation.`;
-        this.state.hostingGuidance = "Ngu\u1ED3n ch\xEDnh th\u1EE9c AOSP GSI ch\u1EC9 cung c\u1EA5p system.img ri\xEAng l\u1EBB; \u0111\u1EB7t image Android 15 ho\xE0n ch\u1EC9nh (.img/.qcow2) v\xE0o th\u01B0 m\u1EE5c ./data/images tr\xEAn m\xE1y ch\u1EE7 r\u1ED3i nh\u1EA5n Retry Installation.";
-        this.setStep("downloading_android_image", "failed", "Android image file not present");
-        this.pushLog("warn", this.state.adminDetails);
-        this.setPhase("Installation Failed");
+        this.state.lastError = null;
+        this.state.adminDetails = 'QEMU 11.0.0 \u0111\xE3 s\u1EB5n s\xE0ng. Nh\u1EA5n "T\u1EA3i Android 15 Image" \u0111\u1EC3 t\u1EA3i g\xF3i ch\xEDnh th\u1EE9c t\u1EEB Google SDK b\u1EB1ng curl, ho\u1EB7c ch\xE9p t\u1EC7p .img/.qcow2 v\xE0o ./data/images.';
+        this.state.hostingGuidance = "B\u1EA1n c\u0169ng c\xF3 th\u1EC3 \u0111\u1EB7t bi\u1EBFn m\xF4i tr\u01B0\u1EDDng ANDROID_IMAGE_URL ho\u1EB7c mount th\u01B0 m\u1EE5c ./data/images khi ch\u1EA1y Docker (docker compose up -d --build).";
+        this.setStep("downloading_android_image", "pending", "Waiting for Android 15 image (.img/.qcow2)");
+        this.pushLog("info", "QEMU \u0111\xE3 s\u1EB5n s\xE0ng \u2014 \u0111ang ch\u1EDD Android 15 image trong ./data/images.");
+        this.setPhase("Waiting for Android Image", "android-15 (.img/.qcow2)");
         return;
       }
       this.setStep("configuring_runtime", "running", "Writing runtime profile");
@@ -4946,6 +5198,18 @@ async function bootstrapServer() {
       targetType: "system",
       targetId: "qemu-environment",
       detail: "Qu\u1EA3n tr\u1ECB vi\xEAn k\xEDch ho\u1EA1t t\u1EA3i & x\xE1c minh g\xF3i QEMU tr\xEAn m\xE1y ch\u1EE7."
+    });
+    res.json({ setup: state });
+  });
+  app.post("/api/system/qemu-setup/download-image", requireAdmin, (req, res) => {
+    const state = qemuInstaller.startSetup({ downloadOfficialImage: true });
+    store.recordAuditLog({
+      actorId: req.user.id,
+      actorUsername: req.user.username,
+      action: "qemu_setup.download_image",
+      targetType: "system",
+      targetId: "android-15-image",
+      detail: "Qu\u1EA3n tr\u1ECB vi\xEAn k\xEDch ho\u1EA1t t\u1EA3i Android 15 AOSP image ch\xEDnh th\u1EE9c t\u1EEB Google SDK repository."
     });
     res.json({ setup: state });
   });
@@ -6670,7 +6934,11 @@ async function bootstrapServer() {
     }
     sendSafeError(req, res, err, "api_middleware", 500, "Y\xEAu c\u1EA7u th\u1EA5t b\u1EA1i.");
   });
+  app.use("/api", (_req, res) => {
+    res.status(404).json({ error: "API endpoint not found." });
+  });
   if (!isProd) {
+    const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: "spa"
@@ -6678,9 +6946,14 @@ async function bootstrapServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path8.resolve("dist");
+    const indexHtml = path8.join(distDir, "index.html");
     app.use(express.static(distDir));
     app.get("*", (_req, res) => {
-      res.sendFile(path8.join(distDir, "index.html"));
+      if (!fs8.existsSync(indexHtml)) {
+        res.status(503).send("Frontend build not found. Run npm run build first.");
+        return;
+      }
+      res.sendFile(indexHtml);
     });
   }
   const httpServer = http.createServer(app);
@@ -6701,10 +6974,18 @@ async function bootstrapServer() {
     proxyManager.stopMonitor();
     vmManager.stopWatchdog();
     store.saveNow();
-    httpServer.close(() => process.exit(0));
+    const forceExit = setTimeout(() => process.exit(1), 1e4);
+    forceExit.unref?.();
+    httpServer.close(() => {
+      clearTimeout(forceExit);
+      process.exit(0);
+    });
   };
   process.on("SIGINT", shutdown);
   process.on("SIGTERM", shutdown);
+  process.on("unhandledRejection", (reason) => {
+    console.error("[Moon Studio CloudPhone] Unhandled rejection:", redactSecrets(String(reason)));
+  });
 }
 bootstrapServer().catch((err) => {
   console.error("[Moon Studio CloudPhone] Fatal startup error:", err);

@@ -575,7 +575,7 @@ export function AdminView() {
                     className="inline-flex items-center gap-1.5 rounded-full bg-[#0A66FF] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0052D6] disabled:opacity-50"
                   >
                     <Play className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>{qemuSetup.running ? tr('Đang thiết lập...', 'Setting up...') : 'Retry Installation'}</span>
+                    <span>{qemuSetup.running ? tr('Đang thiết lập...', 'Setting up...') : tr('Thử cài lại', 'Retry Installation')}</span>
                   </button>
                 </div>
               </div>
@@ -590,9 +590,11 @@ export function AdminView() {
                   className={`h-full rounded-full transition-all duration-300 ${
                     qemuSetup.phase === 'Installation Failed'
                       ? 'bg-[#DC2626]'
-                      : qemuSetup.phase === 'Ready'
-                        ? 'bg-[#15803D]'
-                        : 'bg-[#0A66FF]'
+                      : qemuSetup.phase === 'Waiting for Android Image'
+                        ? 'bg-[#D97706]'
+                        : qemuSetup.phase === 'Ready'
+                          ? 'bg-[#15803D]'
+                          : 'bg-[#0A66FF]'
                   }`}
                   style={{ width: `${Math.max(qemuSetup.progressPercent, qemuSetup.running ? 6 : 0)}%` }}
                 />
@@ -637,6 +639,15 @@ export function AdminView() {
                     </li>
                   ))}
                 </ol>
+              )}
+
+              {qemuSetup.phase === 'Waiting for Android Image' && qemuSetup.adminDetails && (
+                <div className="rounded-xl bg-[#FFFBEB] px-4 py-3 text-xs text-[#92400E] dark:bg-amber-950/40 dark:text-amber-200">
+                  <p className="font-semibold">{qemuSetup.adminDetails}</p>
+                  {qemuSetup.hostingGuidance && (
+                    <p className="mt-1 text-[#78350F] dark:text-amber-100">{qemuSetup.hostingGuidance}</p>
+                  )}
+                </div>
               )}
 
               {qemuSetup.lastError && (

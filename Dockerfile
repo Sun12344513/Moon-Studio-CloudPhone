@@ -58,7 +58,7 @@ COPY --from=builder /app/scripts ./scripts
 
 # Ensure helper scripts are executable and persistent directories exist without touching mounted host data
 RUN chmod +x /app/scripts/*.sh \
-    && mkdir -p /app/data/vms /app/data/images /app/data/backups /app/data/runtime
+    && mkdir -p /app/data/vms /app/data/images /app/data/backups /app/data/runtime /app/data/tmp_uploads
 
 # Persistent volume so DB, VM disks, Android images, session secret, and runtime survive rebuilds
 VOLUME ["/app/data"]

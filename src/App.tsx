@@ -86,7 +86,10 @@ export default function App() {
 
   const navigateRoute = useCallback((next: RoutePath) => {
     setRoute(next);
-    if (typeof window !== 'undefined' && window.location.pathname !== next) {
+    if (
+      typeof window !== 'undefined' &&
+      (window.location.pathname !== next || window.location.hash)
+    ) {
       window.history.pushState({}, '', next);
     }
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });

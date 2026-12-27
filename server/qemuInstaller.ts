@@ -154,6 +154,85 @@ export async function verifySha256IfProvided(
   return { ok: true, actual };
 }
 
+export const OFFICIAL_ANDROID_SYS_IMG_MANIFEST_URL =
+  'https://dl.google.com/android/repository/sys-img/android/sys-img2-3.xml';
+const OFFICIAL_ANDROID_SYS_IMG_BASE_URL =
+  'https://dl.google.com/android/repository/sys-img/android/';
+
+export interface OfficialAndroidImageAsset {
+  apiLevel: number;
+  abi: string;
+  url: string;
+  sizeBytes: number;
+  sha1: string;
+  displayName: string;
+}
+
+export function parseOfficialAndroid15Manifest(
+  xml: string,
+  baseUrl: string = OFFICIAL_ANDROID_SYS_IMG_BASE_URL,
+  preferredAbi: 'x86_64' | 'arm64-v8a' = os.arch() === 'arm64' ? 'arm64-v8a' : 'x86_64',
+): OfficialAndroidImageAsset | null {
+  if (!xml || !isSafeDownloadUrl(baseUrl)) return null;
+  const blockRegex = /<remotePackage\s+path="system-images;android-35;default;([^"]+)"[^>]*>([\s\S]*?)<\/remotePackage>/gi;
+  let match: RegExpExecArray | null;
+  while ((match = blockRegex.exec(xml)) !== null) {
+    const abi = match[1].trim();
+    if (abi !== preferredAbi) continue;
+    const body = match[2];
+    const urlMatch = /<url>([^<]+\.zip)<\/url>/i.exec(body);
+    const sizeMatch = /<size>(\d+)<\/size>/i.exec(body);
+    const sha1Match = /<checksum\s+type="sha1">([a-f0-9]{40})<\/checksum>/i.exec(body);
+    const nameMatch = /<display-name>([^<]+)<\/display-name>/i.exec(body);
+    if (!urlMatch || !sizeMatch || !sha1Match) continue;
+    const rawFile = urlMatch[1].trim();
+    if (!/^[a-zA-Z0-9._-]+\.zip$/.test(rawFile)) continue;
+    const resolvedUrl = new URL(rawFile, baseUrl).toString();
+    if (!isSafeDownloadUrl(resolvedUrl)) continue;
+    const sizeBytes = Number(sizeMatch[1]);
+    if (!Number.isFinite(sizeBytes) || sizeBytes < 1024 * 1024) continue;
+    return {
+      apiLevel: 35,
+      abi,
+      url: resolvedUrl,
+      sizeBytes,
+      sha1: sha1Match[1].toLowerCase(),
+      displayName: (nameMatch?.[1] || `Android 15 (${abi})`).trim(),
+    };
+  }
+  return null;
+}
+
+export async function computeFileSha1(filePath: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash('sha1');
+    const stream = fs.createReadStream(filePath);
+    stream.on('data', (chunk) => hash.update(chunk));
+    stream.on('end', () => resolve(hash.digest('hex').toLowerCase()));
+    stream.on('error', reject);
+  });
+}
+
+export async function verifySha1IfProvided(
+  filePath: string,
+  expectedSha1: string | undefined,
+): Promise<{ ok: boolean; actual: string; error?: string }> {
+  const actual = await computeFileSha1(filePath);
+  const expected = expectedSha1?.trim().toLowerCase();
+  if (!expected) return { ok: true, actual };
+  if (!/^[a-f0-9]{40}$/.test(expected)) {
+    return { ok: false, actual, error: 'Checksum SHA-1 cấu hình không đúng định dạng (40 ký tự hex).' };
+  }
+  if (actual !== expected) {
+    return {
+      ok: false,
+      actual,
+      error: `Kiểm tra checksum SHA-1 thất bại (mong đợi ${expected.slice(0, 12)}..., thực tế ${actual.slice(0, 12)}...).`,
+    };
+  }
+  return { ok: true, actual };
+}
+
 function runExec(
   cmd: string,
   args: string[],
@@ -319,7 +398,7 @@ export function sanitizeSetupStateForRole(state: QemuSetupState, isAdmin: boolea
     adminDetails: null,
     hostingGuidance: null,
     lastError:
-      state.phase === 'Installation Failed'
+      state.phase === 'Installation Failed' || state.phase === 'Waiting for Android Image'
         ? 'CloudPhone runtime is still being prepared on this server. Your dashboard, accounts, docs, and settings remain fully available.'
         : null,
     tcgNotice: state.phase === 'Ready' && !state.kvmAvailable
@@ -556,7 +635,9 @@ class QemuInstaller {
     return this.startSetup();
   }
 
-  public startSetup(options: { forceDownloadQemu?: boolean } = {}): QemuSetupState {
+  public startSetup(
+    options: { forceDownloadQemu?: boolean; downloadOfficialImage?: boolean } = {},
+  ): QemuSetupState {
     if (this.state.running || this.setupPromise) {
       return this.getState();
     }
@@ -742,7 +823,9 @@ class QemuInstaller {
     return this.downloadFileWithProgress(url, destPath, componentLabel, expectedSha256);
   }
 
-  private async runSetupPipeline(options: { forceDownloadQemu?: boolean } = {}): Promise<void> {
+  private async runSetupPipeline(
+    options: { forceDownloadQemu?: boolean; downloadOfficialImage?: boolean } = {},
+  ): Promise<void> {
     try {
       ensureRuntimeDirs();
 
@@ -1122,14 +1205,87 @@ class QemuInstaller {
         this.state.imageIntegrityOk = true;
         this.setStep('downloading_android_image', 'completed', 'Downloaded and verified');
         this.savePersistedMeta({ imageSha256: dl.sha256 || null });
+      } else if (options.downloadOfficialImage) {
+        this.setStep('downloading_android_image', 'running', 'Resolving official Android 15 AOSP manifest');
+        this.setPhase('Downloading Android Image', 'Google SDK Android 15 (AOSP)');
+        try {
+          const manifestResp = await fetch(OFFICIAL_ANDROID_SYS_IMG_MANIFEST_URL, {
+            method: 'GET',
+            headers: { 'User-Agent': 'MoonStudio-CloudPhone/2.0' },
+          });
+          if (!manifestResp.ok) {
+            throw new Error(`HTTP ${manifestResp.status} khi đọc manifest Google Android SDK.`);
+          }
+          const manifestXml = await manifestResp.text();
+          const preferredAbi = caps.arch === 'arm64' ? 'arm64-v8a' : 'x86_64';
+          const asset = parseOfficialAndroid15Manifest(
+            manifestXml,
+            OFFICIAL_ANDROID_SYS_IMG_BASE_URL,
+            preferredAbi,
+          );
+          if (!asset) {
+            throw new Error(`Không tìm thấy gói Android 15 (API 35, ${preferredAbi}) hợp lệ trong manifest Google.`);
+          }
+          this.pushLog(
+            'info',
+            `Đã xác định nguồn chính thức: ${asset.displayName} (${(asset.sizeBytes / (1024 * 1024)).toFixed(1)} MB, SHA-1: ${asset.sha1.slice(0, 12)}...).`,
+          );
+          const zipPath = path.join(IMAGES_DIR, `android-35-${asset.abi}.zip`);
+          this.setStep(
+            'downloading_android_image',
+            'running',
+            `Downloading ${asset.displayName} via curl (${(asset.sizeBytes / (1024 * 1024)).toFixed(0)} MB)`,
+          );
+          const dl = await this.downloadWithCurlOrFetch(asset.url, zipPath, asset.displayName);
+          if (!dl.ok) {
+            throw new Error(dl.error || 'Tải gói Android 15 thất bại.');
+          }
+          const sha1Check = await verifySha1IfProvided(zipPath, asset.sha1);
+          if (!sha1Check.ok) {
+            fs.rmSync(zipPath, { force: true });
+            throw new Error(sha1Check.error || 'Xác minh SHA-1 thất bại.');
+          }
+          this.pushLog('info', `Xác minh SHA-1 thành công (${sha1Check.actual.slice(0, 12)}...). Đang giải nén...`);
+          const extractDir = path.join(IMAGES_DIR, `android-35-${asset.abi}`);
+          fs.mkdirSync(extractDir, { recursive: true });
+          const ex = await runExec('unzip', ['-o', zipPath, '-d', extractDir], 10 * 60 * 1000);
+          if (!ex.ok) {
+            throw new Error(`Giải nén Android 15 image thất bại: ${ex.stderr || `exit=${ex.code}`}`);
+          }
+          // Locate extracted system.img and link/copy into ./data/images/android-15-system.img
+          const candidateSys = path.join(extractDir, asset.abi, 'system.img');
+          const targetSys = path.join(IMAGES_DIR, 'android-15-system.img');
+          if (fs.existsSync(candidateSys)) {
+            fs.copyFileSync(candidateSys, targetSys);
+          }
+          fs.rmSync(zipPath, { force: true });
+          const postCaps = probeHostCapabilities();
+          const postImages = postCaps.androidImagesFound.filter(isLikelyValidDiskImageFile);
+          if (postImages.length === 0) {
+            throw new Error('Không tìm thấy tệp system.img hợp lệ sau khi giải nén.');
+          }
+          this.state.imageFound = true;
+          this.state.imageIntegrityOk = true;
+          this.setStep('downloading_android_image', 'completed', `Verified ${path.basename(postImages[0])}`);
+          this.savePersistedMeta({ imageSha256: dl.sha256 || null });
+        } catch (err) {
+          this.state.lastError = err instanceof Error ? err.message : 'Tải Android 15 image chính thức thất bại.';
+          this.state.adminDetails = this.state.lastError;
+          this.setStep('downloading_android_image', 'failed', 'Official image download failed');
+          this.pushLog('error', this.state.lastError);
+          this.setPhase('Installation Failed');
+          return;
+        }
       } else {
-        this.state.lastError = 'QEMU đã sẵn sàng nhưng chưa có tệp Android 15 AOSP image (.img/.qcow2).';
-        this.state.adminDetails = `Hãy chép tệp .img/.qcow2 hợp lệ vào thư mục lưu trữ lâu dài (${IMAGES_DIR}) rồi nhấn Retry Installation.`;
+        // QEMU is installed and verified — do NOT report a scary red Installation Failed!
+        this.state.lastError = null;
+        this.state.adminDetails =
+          'QEMU 11.0.0 đã sẵn sàng. Nhấn "Tải Android 15 Image" để tải gói chính thức từ Google SDK bằng curl, hoặc chép tệp .img/.qcow2 vào ./data/images.';
         this.state.hostingGuidance =
-          'Nguồn chính thức AOSP GSI chỉ cung cấp system.img riêng lẻ; đặt image Android 15 hoàn chỉnh (.img/.qcow2) vào thư mục ./data/images trên máy chủ rồi nhấn Retry Installation.';
-        this.setStep('downloading_android_image', 'failed', 'Android image file not present');
-        this.pushLog('warn', this.state.adminDetails);
-        this.setPhase('Installation Failed');
+          'Bạn cũng có thể đặt biến môi trường ANDROID_IMAGE_URL hoặc mount thư mục ./data/images khi chạy Docker (docker compose up -d --build).';
+        this.setStep('downloading_android_image', 'pending', 'Waiting for Android 15 image (.img/.qcow2)');
+        this.pushLog('info', 'QEMU đã sẵn sàng — đang chờ Android 15 image trong ./data/images.');
+        this.setPhase('Waiting for Android Image', 'android-15 (.img/.qcow2)');
         return;
       }
 

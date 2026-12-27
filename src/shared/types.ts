@@ -454,6 +454,7 @@ export type QemuSetupPhase =
   | 'Downloading Android Image'
   | 'Downloading Android 15 Image'
   | 'Configuring Runtime'
+  | 'Waiting for Android Image'
   | 'Ready'
   | 'Installation Failed';
 

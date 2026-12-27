@@ -6,7 +6,6 @@ import path from 'node:path';
 import cookieParser from 'cookie-parser';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import multer from 'multer';
-import { createServer as createViteServer } from 'vite';
 import type {
   AbuseIncidentStatus,
   ApkInstallJob,
@@ -283,6 +282,19 @@ async function bootstrapServer() {
       targetType: 'system',
       targetId: 'qemu-environment',
       detail: 'Quản trị viên kích hoạt tải & xác minh gói QEMU trên máy chủ.',
+    });
+    res.json({ setup: state });
+  });
+
+  app.post('/api/system/qemu-setup/download-image', requireAdmin, (req: AuthedRequest, res) => {
+    const state = qemuInstaller.startSetup({ downloadOfficialImage: true });
+    store.recordAuditLog({
+      actorId: req.user!.id,
+      actorUsername: req.user!.username,
+      action: 'qemu_setup.download_image',
+      targetType: 'system',
+      targetId: 'android-15-image',
+      detail: 'Quản trị viên kích hoạt tải Android 15 AOSP image chính thức từ Google SDK repository.',
     });
     res.json({ setup: state });
   });
@@ -2290,8 +2302,14 @@ async function bootstrapServer() {
     sendSafeError(req as AuthedRequest, res, err, 'api_middleware', 500, 'Yêu cầu thất bại.');
   });
 
+  // Return clean JSON 404 for unknown /api/* routes instead of falling through to index.html
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'API endpoint not found.' });
+  });
+
   // ---- Vite Dev or Static Production ----
   if (!isProd) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
@@ -2299,9 +2317,14 @@ async function bootstrapServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve('dist');
+    const indexHtml = path.join(distDir, 'index.html');
     app.use(express.static(distDir));
     app.get('*', (_req, res) => {
-      res.sendFile(path.join(distDir, 'index.html'));
+      if (!fs.existsSync(indexHtml)) {
+        res.status(503).send('Frontend build not found. Run npm run build first.');
+        return;
+      }
+      res.sendFile(indexHtml);
     });
   }
 
@@ -2326,10 +2349,18 @@ async function bootstrapServer() {
     proxyManager.stopMonitor();
     vmManager.stopWatchdog();
     store.saveNow();
-    httpServer.close(() => process.exit(0));
+    const forceExit = setTimeout(() => process.exit(1), 10000);
+    forceExit.unref?.();
+    httpServer.close(() => {
+      clearTimeout(forceExit);
+      process.exit(0);
+    });
   };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
+  process.on('unhandledRejection', (reason) => {
+    console.error('[Moon Studio CloudPhone] Unhandled rejection:', redactSecrets(String(reason)));
+  });
 }
 
 bootstrapServer().catch((err) => {

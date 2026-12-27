@@ -10,9 +10,11 @@ import {
   computeSetupProgressPercent,
   createInitialSetupSteps,
   isSafeDownloadUrl,
+  parseOfficialAndroid15Manifest,
   qemuInstaller,
   resolveDefaultStaticQemuSource,
   sanitizeSetupStateForRole,
+  verifySha1IfProvided,
   verifySha256IfProvided,
 } from './qemuInstaller.js';
 
@@ -93,6 +95,7 @@ test('qemuInstaller exposes valid state shape and locks duplicate concurrent sta
       'Downloading Android Image',
       'Downloading Android 15 Image',
       'Configuring Runtime',
+      'Waiting for Android Image',
       'Ready',
       'Installation Failed',
     ].includes(after.phase),
@@ -180,4 +183,72 @@ test('resolveDefaultStaticQemuSource returns verified HTTPS assets with SHA-256 
   }
 
   assert.equal(resolveDefaultStaticQemuSource('win32', 'x64'), null);
+});
+
+test('parseOfficialAndroid15Manifest parses real Google SDK XML and rejects unsafe entries', () => {
+  const sampleXml = `
+    <sdk-sys-img>
+      <remotePackage path="system-images;android-35;default;x86_64">
+        <display-name>Intel x86_64 Atom System Image</display-name>
+        <archives>
+          <archive>
+            <complete>
+              <size>769099654</size>
+              <checksum type="sha1">2026a06409db630b56711afdbffb457c1dbaed49</checksum>
+              <url>x86_64-35_r02.zip</url>
+            </complete>
+          </archive>
+        </archives>
+      </remotePackage>
+      <remotePackage path="system-images;android-35;default;arm64-v8a">
+        <display-name>ARM 64 v8a System Image</display-name>
+        <archives>
+          <archive>
+            <complete>
+              <size>769099654</size>
+              <checksum type="sha1">aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</checksum>
+              <url>../../escape.zip</url>
+            </complete>
+          </archive>
+        </archives>
+      </remotePackage>
+    </sdk-sys-img>
+  `;
+  const x64 = parseOfficialAndroid15Manifest(
+    sampleXml,
+    'https://dl.google.com/android/repository/sys-img/android/',
+    'x86_64',
+  );
+  assert.ok(x64);
+  assert.equal(x64.apiLevel, 35);
+  assert.equal(x64.abi, 'x86_64');
+  assert.equal(x64.url, 'https://dl.google.com/android/repository/sys-img/android/x86_64-35_r02.zip');
+  assert.equal(x64.sha1, '2026a06409db630b56711afdbffb457c1dbaed49');
+
+  const rejectedTraversal = parseOfficialAndroid15Manifest(
+    sampleXml,
+    'https://dl.google.com/android/repository/sys-img/android/',
+    'arm64-v8a',
+  );
+  assert.equal(rejectedTraversal, null);
+});
+
+test('verifySha1IfProvided validates exact SHA-1 checksums and rejects mismatches', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'moon-sha1-'));
+  const file = path.join(tmpDir, 'sample.zip');
+  const content = Buffer.from('moon-studio-android15-sha1-test');
+  fs.writeFileSync(file, content);
+  const expected = crypto.createHash('sha1').update(content).digest('hex');
+
+  try {
+    const ok = await verifySha1IfProvided(file, expected);
+    assert.equal(ok.ok, true);
+    assert.equal(ok.actual, expected);
+
+    const bad = await verifySha1IfProvided(file, 'f'.repeat(40));
+    assert.equal(bad.ok, false);
+    assert.ok(bad.error?.includes('SHA-1'));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
