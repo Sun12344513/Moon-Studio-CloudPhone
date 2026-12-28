@@ -1,0 +1,30 @@
+{
+  "mode": "off",
+  "supportedByImage": false,
+  "supportNote": "Chính sách Root đã được lưu sẵn trong cấu hình máy ảo và sẽ áp dụng khi khởi động trên image hỗ trợ Root.",
+  "apps": [
+    {
+      "packageName": "com.termux",
+      "appLabel": "Termux",
+      "allowed": false,
+      "updatedAt": "2026-12-28T13:52:25.527Z",
+      "updatedBy": "mobchk945008"
+    },
+    {
+      "packageName": "com.topjohnwu.magisk",
+      "appLabel": "Manager Utility",
+      "allowed": false,
+      "updatedAt": "2026-12-28T13:52:25.527Z",
+      "updatedBy": "mobchk945008"
+    }
+  ],
+  "history": [
+    {
+      "id": "rh_99c129c0",
+      "action": "mode_change",
+      "detail": "[#MS-U8AL7T] Khởi tạo máy ảo với chế độ Root OFF.",
+      "timestamp": "2026-12-28T13:52:25.527Z",
+      "actor": "mobchk945008"
+    }
+  ]
+}

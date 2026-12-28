@@ -859,7 +859,7 @@ export default function App() {
         )}
 
         {/* Active View Content */}
-        <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-8 lg:px-8">
+        <main className="mx-auto w-full min-w-0 max-w-6xl flex-1 overflow-x-clip px-4 py-8 lg:px-8">
           {view === 'dashboard' && (
             <DashboardView
               user={user}

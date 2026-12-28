@@ -19,6 +19,53 @@ import { IMAGES_DIR, RUNTIME_DIR } from './store.js';
 const MAX_SETUP_LOGS = 200;
 const STATE_FILE = path.join(RUNTIME_DIR, 'runtime-state.json');
 const RUNTIME_BIN_DIR = path.join(RUNTIME_DIR, 'bin');
+export const PRELOAD_ANDROID_IMAGES_DIR =
+  process.env.PRELOAD_ANDROID_IMAGES_DIR?.trim() || '/opt/moon-android-images';
+
+export function shouldAutoDownloadAndroidImage(env: NodeJS.ProcessEnv = process.env): boolean {
+  const val = env.AUTO_DOWNLOAD_ANDROID_IMAGE?.trim().toLowerCase();
+  if (val === 'true' || val === '1') return true;
+  if (val === 'false' || val === '0') return false;
+  // Zero-config ON in production (Docker / npm start / VPS); avoid auto-filling small tmpfs dev sandboxes
+  return env.NODE_ENV === 'production';
+}
+
+const COMPANION_BOOT_FILES = [
+  'kernel-ranchu',
+  'kernel-ranchu-64',
+  'kernel',
+  'ramdisk.img',
+  'initrd.img',
+  'vendor.img',
+  'encryptionkey.img',
+];
+
+export function tryCopyPreloadedImages(preloadDir: string, targetDir: string): string[] {
+  try {
+    if (!preloadDir || !fs.existsSync(preloadDir)) return [];
+    if (!fs.existsSync(targetDir)) fs.mkdirSync(targetDir, { recursive: true });
+    const existing = fs
+      .readdirSync(targetDir)
+      .filter((f) => /\.(img|qcow2|iso|raw)$/i.test(f) && isLikelyValidDiskImageFile(path.join(targetDir, f)));
+    if (existing.length > 0) return [];
+
+    const copied: string[] = [];
+    const entries = fs.readdirSync(preloadDir, { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.isFile()) continue;
+      const src = path.join(preloadDir, entry.name);
+      const isMainImage = /\.(img|qcow2|iso|raw)$/i.test(entry.name) && isLikelyValidDiskImageFile(src);
+      const isCompanion = COMPANION_BOOT_FILES.includes(entry.name.toLowerCase());
+      if (!isMainImage && !isCompanion) continue;
+      const dst = path.join(targetDir, entry.name);
+      fs.copyFileSync(src, dst);
+      if (isMainImage) copied.push(dst);
+    }
+    return copied;
+  } catch {
+    return [];
+  }
+}
 
 export const ORDERED_SETUP_STEP_DEFS: Array<{ id: QemuSetupStepId; label: string }> = [
   { id: 'checking_environment', label: 'Checking Environment' },
@@ -411,7 +458,24 @@ export function sanitizeSetupStateForRole(state: QemuSetupState, isAdmin: boolea
 
 class QemuInstaller {
   private autoAttemptedThisBoot = false;
+  private readyNotifiedThisBoot = false;
   private setupPromise: Promise<void> | null = null;
+  private onRuntimeReadyCallback: (() => void | Promise<void>) | null = null;
+
+  public setOnRuntimeReadyCallback(cb: () => void | Promise<void>): void {
+    this.onRuntimeReadyCallback = cb;
+  }
+
+  private notifyRuntimeReady(): void {
+    if (this.readyNotifiedThisBoot || !this.onRuntimeReadyCallback) return;
+    this.readyNotifiedThisBoot = true;
+    Promise.resolve(this.onRuntimeReadyCallback()).catch((err) => {
+      this.pushLog(
+        'warn',
+        `Cảnh báo tự động khởi tạo CloudPhone mặc định: ${err instanceof Error ? err.message : 'không rõ'}`,
+      );
+    });
+  }
 
   private state: QemuSetupState = {
     phase: 'Idle',
@@ -622,8 +686,16 @@ class QemuInstaller {
   }
 
   public async ensureRuntimeStarted(trigger: 'boot' | 'user_visit'): Promise<QemuSetupState> {
+    const copiedPreload = tryCopyPreloadedImages(PRELOAD_ANDROID_IMAGES_DIR, IMAGES_DIR);
+    if (copiedPreload.length > 0) {
+      this.pushLog('info', `Đã nạp ${copiedPreload.length} Android image có sẵn từ Docker preload.`);
+    }
     const inspected = await this.inspect();
-    if (inspected.phase === 'Ready' || inspected.running) {
+    if (inspected.phase === 'Ready') {
+      this.notifyRuntimeReady();
+      return inspected;
+    }
+    if (inspected.running) {
       return inspected;
     }
     if (this.autoAttemptedThisBoot) {
@@ -632,7 +704,9 @@ class QemuInstaller {
     this.autoAttemptedThisBoot = true;
     this.state.autoAttempted = true;
     this.pushLog('info', `Tự động khởi tạo kiểm tra runtime (nguồn: ${trigger}).`);
-    return this.startSetup();
+    return this.startSetup({
+      downloadOfficialImage: shouldAutoDownloadAndroidImage(),
+    });
   }
 
   public startSetup(
@@ -904,6 +978,7 @@ class QemuInstaller {
         this.state.progressPercent = 100;
         this.setPhase('Ready', 'External VM Worker');
         this.savePersistedMeta({ lastVerifiedAt: new Date().toISOString(), lastError: null });
+        this.notifyRuntimeReady();
         return;
       }
 
@@ -1167,8 +1242,18 @@ class QemuInstaller {
       this.setStep('verifying_qemu', 'completed', ver.stdout.split('\n')[0] || 'Verified');
       this.pushLog('info', `Xác minh thực thi QEMU thành công: ${ver.stdout.split('\n')[0]}`);
 
-      // Step 7: Downloading Android Image
-      const validImages = verifiedQemuCaps.androidImagesFound.filter(isLikelyValidDiskImageFile);
+      // Step 7: Downloading Android Image (check Docker preload dir first!)
+      const preloadedCopied = tryCopyPreloadedImages(PRELOAD_ANDROID_IMAGES_DIR, IMAGES_DIR);
+      if (preloadedCopied.length > 0) {
+        this.pushLog(
+          'info',
+          `Đã tự động sao chép Android 15 image từ Docker preload: ${preloadedCopied.map((p) => path.basename(p)).join(', ')}`,
+        );
+      }
+      const postPreloadCaps = preloadedCopied.length > 0 ? probeHostCapabilities() : verifiedQemuCaps;
+      const validImages = postPreloadCaps.androidImagesFound.filter(isLikelyValidDiskImageFile);
+      const shouldDownloadOfficialImage =
+        options.downloadOfficialImage ?? shouldAutoDownloadAndroidImage();
       if (validImages.length > 0) {
         this.state.imageFound = true;
         this.state.imageIntegrityOk = true;
@@ -1205,7 +1290,7 @@ class QemuInstaller {
         this.state.imageIntegrityOk = true;
         this.setStep('downloading_android_image', 'completed', 'Downloaded and verified');
         this.savePersistedMeta({ imageSha256: dl.sha256 || null });
-      } else if (options.downloadOfficialImage) {
+      } else if (shouldDownloadOfficialImage) {
         this.setStep('downloading_android_image', 'running', 'Resolving official Android 15 AOSP manifest');
         this.setPhase('Downloading Android Image', 'Google SDK Android 15 (AOSP)');
         try {
@@ -1249,16 +1334,26 @@ class QemuInstaller {
           const extractDir = path.join(IMAGES_DIR, `android-35-${asset.abi}`);
           fs.mkdirSync(extractDir, { recursive: true });
           const ex = await runExec('unzip', ['-o', zipPath, '-d', extractDir], 10 * 60 * 1000);
+          fs.rmSync(zipPath, { force: true });
           if (!ex.ok) {
+            fs.rmSync(extractDir, { recursive: true, force: true });
             throw new Error(`Giải nén Android 15 image thất bại: ${ex.stderr || `exit=${ex.code}`}`);
           }
-          // Locate extracted system.img and link/copy into ./data/images/android-15-system.img
-          const candidateSys = path.join(extractDir, asset.abi, 'system.img');
+          // Move system.img AND companion boot artifacts (kernel-ranchu, ramdisk.img, vendor.img)
+          // to IMAGES_DIR so QEMU boots Android kernel directly AND disk usage stays minimal
+          const abiDir = path.join(extractDir, asset.abi);
+          const candidateSys = path.join(abiDir, 'system.img');
           const targetSys = path.join(IMAGES_DIR, 'android-15-system.img');
           if (fs.existsSync(candidateSys)) {
-            fs.copyFileSync(candidateSys, targetSys);
+            fs.renameSync(candidateSys, targetSys);
           }
-          fs.rmSync(zipPath, { force: true });
+          for (const companion of COMPANION_BOOT_FILES) {
+            const srcCompanion = path.join(abiDir, companion);
+            if (fs.existsSync(srcCompanion)) {
+              fs.renameSync(srcCompanion, path.join(IMAGES_DIR, companion));
+            }
+          }
+          fs.rmSync(extractDir, { recursive: true, force: true });
           const postCaps = probeHostCapabilities();
           const postImages = postCaps.androidImagesFound.filter(isLikelyValidDiskImageFile);
           if (postImages.length === 0) {
@@ -1277,12 +1372,11 @@ class QemuInstaller {
           return;
         }
       } else {
-        // QEMU is installed and verified — do NOT report a scary red Installation Failed!
         this.state.lastError = null;
         this.state.adminDetails =
-          'QEMU 11.0.0 đã sẵn sàng. Nhấn "Tải Android 15 Image" để tải gói chính thức từ Google SDK bằng curl, hoặc chép tệp .img/.qcow2 vào ./data/images.';
+          'QEMU đã sẵn sàng. Trong production/Docker, hệ thống tự động tải Android 15 Image. Tại chế độ phát triển, nhấn "Tải Android 15 Image" hoặc đặt AUTO_DOWNLOAD_ANDROID_IMAGE=true để tải ngay.';
         this.state.hostingGuidance =
-          'Bạn cũng có thể đặt biến môi trường ANDROID_IMAGE_URL hoặc mount thư mục ./data/images khi chạy Docker (docker compose up -d --build).';
+          'Bạn cũng có thể đặt biến môi trường ANDROID_IMAGE_URL hoặc mount ./data/images khi chạy Docker (docker compose up -d --build).';
         this.setStep('downloading_android_image', 'pending', 'Waiting for Android 15 image (.img/.qcow2)');
         this.pushLog('info', 'QEMU đã sẵn sàng — đang chờ Android 15 image trong ./data/images.');
         this.setPhase('Waiting for Android Image', 'android-15 (.img/.qcow2)');
@@ -1314,6 +1408,7 @@ class QemuInstaller {
       this.state.progressPercent = 100;
       this.setPhase('Ready', 'Runtime ready');
       this.savePersistedMeta({ lastVerifiedAt: new Date().toISOString(), lastError: null });
+      this.notifyRuntimeReady();
     } catch (err) {
       this.state.lastError = err instanceof Error ? err.message : 'Lỗi không xác định khi thiết lập runtime.';
       this.state.adminDetails = this.state.lastError;

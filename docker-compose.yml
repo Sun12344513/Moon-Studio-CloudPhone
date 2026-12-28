@@ -1,6 +1,9 @@
 services:
   moon-cloudphone:
-    build: .
+    build:
+      context: .
+      args:
+        PRELOAD_ANDROID_IMAGE: "${PRELOAD_ANDROID_IMAGE:-0}"
     container_name: moon-studio-cloudphone
     restart: unless-stopped
     ports:
@@ -12,7 +15,10 @@ services:
       - NODE_ENV=production
       - DATA_DIR=/app/data
       - ANDROID_IMAGES_DIR=/app/data/images
+      - PRELOAD_ANDROID_IMAGES_DIR=/opt/moon-android-images
       - QEMU_RUNTIME_DIR=/app/data/runtime
+      - AUTO_DOWNLOAD_ANDROID_IMAGE=true
+      - AUTO_PROVISION_DEFAULT_VM=true
       - ENABLE_KVM=auto
     volumes:
       - ./data:/app/data

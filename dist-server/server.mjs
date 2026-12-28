@@ -2365,6 +2365,69 @@ async function findAvailableLocalPort(preferredPort, host = "127.0.0.1", reserve
   const ephemeral = await canBindLocalPort(0, host);
   return ephemeral ?? start;
 }
+function findFirstExisting(candidates) {
+  for (const c of candidates) {
+    try {
+      if (fs5.existsSync(c) && fs5.statSync(c).isFile() && fs5.statSync(c).size > 0) {
+        return c;
+      }
+    } catch {
+    }
+  }
+  return null;
+}
+function checkHasBootSignature(filePath) {
+  try {
+    const fd = fs5.openSync(filePath, "r");
+    try {
+      const buf = Buffer.alloc(512);
+      const read = fs5.readSync(fd, buf, 0, 512, 0);
+      if (read < 512) return false;
+      if (buf[510] === 85 && buf[511] === 170) return true;
+      if (buf[0] === 127 && buf[1] === 69 && buf[2] === 76 && buf[3] === 70) return true;
+      return false;
+    } finally {
+      fs5.closeSync(fd);
+    }
+  } catch {
+    return false;
+  }
+}
+function detectAndroidBootArtifacts(imagePath) {
+  const ext = path5.extname(imagePath).toLowerCase();
+  const isIsoOrQcow2 = ext === ".iso" || ext === ".qcow2";
+  const dir = path5.dirname(imagePath);
+  const searchDirs = [dir];
+  try {
+    if (fs5.existsSync(dir)) {
+      for (const entry of fs5.readdirSync(dir, { withFileTypes: true })) {
+        if (entry.isDirectory() && /^android-35-/i.test(entry.name)) {
+          const sub = path5.join(dir, entry.name);
+          searchDirs.push(sub);
+          for (const inner of fs5.readdirSync(sub, { withFileTypes: true })) {
+            if (inner.isDirectory()) searchDirs.push(path5.join(sub, inner.name));
+          }
+        }
+      }
+    }
+  } catch {
+  }
+  const kernelCandidates = [];
+  const ramdiskCandidates = [];
+  const vendorCandidates = [];
+  for (const d of searchDirs) {
+    kernelCandidates.push(path5.join(d, "kernel-ranchu"), path5.join(d, "kernel-ranchu-64"), path5.join(d, "kernel"));
+    ramdiskCandidates.push(path5.join(d, "ramdisk.img"), path5.join(d, "initrd.img"));
+    vendorCandidates.push(path5.join(d, "vendor.img"));
+  }
+  return {
+    kernelPath: findFirstExisting(kernelCandidates),
+    ramdiskPath: findFirstExisting(ramdiskCandidates),
+    vendorPath: findFirstExisting(vendorCandidates),
+    hasBootSector: isIsoOrQcow2 ? true : checkHasBootSignature(imagePath),
+    isIsoOrQcow2
+  };
+}
 function buildQemuLaunchPlan(vm, vmRootDir, caps, options) {
   const preferKvm = (process.env.ENABLE_KVM || "auto").toLowerCase();
   const externalWorkerUrl = process.env.VM_WORKER_URL?.trim();
@@ -2414,6 +2477,9 @@ function buildQemuLaunchPlan(vm, vmRootDir, caps, options) {
   const adbPort = options?.adbPort ?? vm.adbPort ?? 5555;
   const vncPort = options?.vncPort ?? vm.vncPort ?? 5900;
   const vncDisplay = Math.max(0, vncPort - 5900);
+  const artifacts = detectAndroidBootArtifacts(imagePath);
+  const imgExt = path5.extname(imagePath).toLowerCase();
+  const driveFormat = imgExt === ".qcow2" ? "qcow2" : "raw";
   const args = [];
   if (options?.biosDir && fs5.existsSync(options.biosDir)) {
     args.push("-L", options.biosDir);
@@ -2424,12 +2490,28 @@ function buildQemuLaunchPlan(vm, vmRootDir, caps, options) {
     "-m",
     String(vm.ramMb),
     "-smp",
-    String(vm.cpuCores),
-    "-drive",
-    `file=${imagePath},format=raw,if=virtio,readonly=on`
+    String(vm.cpuCores)
   );
+  if (imgExt === ".iso") {
+    args.push("-cdrom", imagePath, "-boot", "d");
+  } else {
+    args.push("-drive", `file=${imagePath},format=${driveFormat},if=virtio,readonly=on`);
+  }
+  if (artifacts.vendorPath) {
+    args.push("-drive", `file=${artifacts.vendorPath},format=raw,if=virtio,readonly=on`);
+  }
   if (fs5.existsSync(diskPath)) {
     args.push("-drive", `file=${diskPath},format=qcow2,if=virtio`);
+  }
+  if (artifacts.kernelPath && artifacts.ramdiskPath) {
+    args.push(
+      "-kernel",
+      artifacts.kernelPath,
+      "-initrd",
+      artifacts.ramdiskPath,
+      "-append",
+      "console=ttyS0 androidboot.hardware=ranchu androidboot.selinux=permissive"
+    );
   }
   if (useKvm) {
     args.push("-accel", "kvm", "-cpu", "host");
@@ -2460,11 +2542,15 @@ function buildQemuLaunchPlan(vm, vmRootDir, caps, options) {
   } else {
     args.push("-nic", "none");
   }
+  let reason = useKvm ? "Ch\u1EA1y QEMU v\u1EDBi t\u0103ng t\u1ED1c ph\u1EA7n c\u1EE9ng KVM t\xF9y ch\u1ECDn." : "Ch\u1EA1y QEMU \u1EDF ch\u1EBF \u0111\u1ED9 TCG (NO KVM) t\u01B0\u01A1ng th\xEDch \u0111a n\u1EC1n t\u1EA3ng.";
+  if (!artifacts.isIsoOrQcow2 && !artifacts.hasBootSector && (!artifacts.kernelPath || !artifacts.ramdiskPath)) {
+    reason += ' L\u01B0u \xFD: t\u1EC7p image raw n\xE0y thi\u1EBFu bootloader v\xE0 thi\u1EBFu kernel-ranchu/ramdisk.img \u0111i k\xE8m \u2014 SeaBIOS c\xF3 th\u1EC3 d\u1EEBng \u1EDF "Booting from Hard Disk...". H\xE3y d\xF9ng image bootable (.iso/.qcow2 Android-x86/BlissOS) ho\u1EB7c \u0111\u1EB7t \u0111\u1EA7y \u0111\u1EE7 kernel-ranchu + ramdisk.img c\xF9ng th\u01B0 m\u1EE5c image.';
+  }
   return {
     mode,
     binary: qemuBin,
     args,
-    reason: useKvm ? "Ch\u1EA1y QEMU v\u1EDBi t\u0103ng t\u1ED1c ph\u1EA7n c\u1EE9ng KVM t\xF9y ch\u1ECDn." : "Ch\u1EA1y QEMU \u1EDF ch\u1EBF \u0111\u1ED9 TCG (NO KVM) t\u01B0\u01A1ng th\xEDch \u0111a n\u1EC1n t\u1EA3ng.",
+    reason,
     errorCode: null,
     netdevMode
   };
@@ -2486,6 +2572,45 @@ var VmManager = class {
     this.restartAttempts = /* @__PURE__ */ new Map();
     this.activeNetdevModes = /* @__PURE__ */ new Map();
     this.activeQmpSockets = /* @__PURE__ */ new Map();
+    this.autoProvisionInFlight = false;
+  }
+  async ensureDefaultVmReady() {
+    const enabled = (process.env.AUTO_PROVISION_DEFAULT_VM ?? "true").trim().toLowerCase();
+    if (enabled === "false" || enabled === "0" || this.autoProvisionInFlight) return;
+    this.autoProvisionInFlight = true;
+    try {
+      const caps = probeHostCapabilities();
+      if (!caps.externalWorkerConfigured && (!caps.tcgAvailable || caps.androidImagesFound.length === 0)) {
+        return;
+      }
+      let targetVm = store.db.vms.find((v) => v.status === "running" || v.status === "starting");
+      if (targetVm) return;
+      targetVm = store.db.vms[0];
+      if (!targetVm) {
+        const owner = store.db.users.find((u) => u.role === "admin") || store.db.users[0];
+        if (!owner) return;
+        targetVm = this.createVm({
+          ownerId: owner.id,
+          ownerUsername: owner.username,
+          name: "Moon Pixel 01",
+          cpuCores: 2,
+          ramMb: 2048,
+          diskGb: 16,
+          autoRestart: true
+        });
+        this.appendLog(
+          targetVm.id,
+          "event",
+          "info",
+          `[${targetVm.displayId}] T\u1EF1 \u0111\u1ED9ng t\u1EA1o CloudPhone m\u1EB7c \u0111\u1ECBnh khi runtime s\u1EB5n s\xE0ng.`
+        );
+      }
+      if (targetVm.status === "stopped" && !this.manualStops.has(targetVm.id)) {
+        await this.startVm(targetVm.id, false);
+      }
+    } finally {
+      this.autoProvisionInFlight = false;
+    }
   }
   getAdbForwardActive(vmId) {
     const mode = this.activeNetdevModes.get(vmId);
@@ -2834,6 +2959,9 @@ CloudPhone c\u1EE7a b\u1EA1n \u0111\xE3 s\u1EB5n s\xE0ng \u0111\u1EC3 kh\u1EDFi 
         caps.tcgAvailable ? "info" : "warn",
         `[${vm.displayId}] QEMU=${caps.tcgAvailable ? "OK" : "MISSING"}, TCG(NO KVM)=${caps.tcgAvailable ? "OK" : "MISSING"}, KVM(optional)=${caps.kvmAvailable ? "AVAILABLE" : "NOT_PRESENT"}, Image=${caps.androidImagesFound.length > 0 ? "OK" : "MISSING"}.`
       );
+      if (plan.mode !== "unavailable" && plan.reason.includes("SeaBIOS")) {
+        this.appendLog(vm.id, "qemu", "warn", `[${vm.displayId}] ${plan.reason}`);
+      }
       if (plan.mode === "unavailable" || !plan.binary && plan.mode !== "external-worker") {
         const errorCode = plan.errorCode || "MS-VM-001";
         const userFacingMsg = "Kh\xF4ng th\u1EC3 kh\u1EDFi \u0111\u1ED9ng CloudPhone. Vui l\xF2ng th\u1EED l\u1EA1i ho\u1EB7c li\xEAn h\u1EC7 h\u1ED7 tr\u1EE3.";
@@ -4546,6 +4674,45 @@ import path8 from "node:path";
 var MAX_SETUP_LOGS = 200;
 var STATE_FILE = path8.join(RUNTIME_DIR, "runtime-state.json");
 var RUNTIME_BIN_DIR = path8.join(RUNTIME_DIR, "bin");
+var PRELOAD_ANDROID_IMAGES_DIR = process.env.PRELOAD_ANDROID_IMAGES_DIR?.trim() || "/opt/moon-android-images";
+function shouldAutoDownloadAndroidImage(env = process.env) {
+  const val = env.AUTO_DOWNLOAD_ANDROID_IMAGE?.trim().toLowerCase();
+  if (val === "true" || val === "1") return true;
+  if (val === "false" || val === "0") return false;
+  return env.NODE_ENV === "production";
+}
+var COMPANION_BOOT_FILES = [
+  "kernel-ranchu",
+  "kernel-ranchu-64",
+  "kernel",
+  "ramdisk.img",
+  "initrd.img",
+  "vendor.img",
+  "encryptionkey.img"
+];
+function tryCopyPreloadedImages(preloadDir, targetDir) {
+  try {
+    if (!preloadDir || !fs8.existsSync(preloadDir)) return [];
+    if (!fs8.existsSync(targetDir)) fs8.mkdirSync(targetDir, { recursive: true });
+    const existing = fs8.readdirSync(targetDir).filter((f) => /\.(img|qcow2|iso|raw)$/i.test(f) && isLikelyValidDiskImageFile(path8.join(targetDir, f)));
+    if (existing.length > 0) return [];
+    const copied = [];
+    const entries = fs8.readdirSync(preloadDir, { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.isFile()) continue;
+      const src = path8.join(preloadDir, entry.name);
+      const isMainImage = /\.(img|qcow2|iso|raw)$/i.test(entry.name) && isLikelyValidDiskImageFile(src);
+      const isCompanion = COMPANION_BOOT_FILES.includes(entry.name.toLowerCase());
+      if (!isMainImage && !isCompanion) continue;
+      const dst = path8.join(targetDir, entry.name);
+      fs8.copyFileSync(src, dst);
+      if (isMainImage) copied.push(dst);
+    }
+    return copied;
+  } catch {
+    return [];
+  }
+}
 var ORDERED_SETUP_STEP_DEFS = [
   { id: "checking_environment", label: "Checking Environment" },
   { id: "checking_docker", label: "Checking Docker" },
@@ -4846,7 +5013,9 @@ function sanitizeSetupStateForRole(state, isAdmin) {
 var QemuInstaller = class {
   constructor() {
     this.autoAttemptedThisBoot = false;
+    this.readyNotifiedThisBoot = false;
     this.setupPromise = null;
+    this.onRuntimeReadyCallback = null;
     this.state = {
       phase: "Idle",
       running: false,
@@ -4892,6 +5061,19 @@ var QemuInstaller = class {
     if (saved?.lastError) {
       this.state.lastError = saved.lastError;
     }
+  }
+  setOnRuntimeReadyCallback(cb) {
+    this.onRuntimeReadyCallback = cb;
+  }
+  notifyRuntimeReady() {
+    if (this.readyNotifiedThisBoot || !this.onRuntimeReadyCallback) return;
+    this.readyNotifiedThisBoot = true;
+    Promise.resolve(this.onRuntimeReadyCallback()).catch((err) => {
+      this.pushLog(
+        "warn",
+        `C\u1EA3nh b\xE1o t\u1EF1 \u0111\u1ED9ng kh\u1EDFi t\u1EA1o CloudPhone m\u1EB7c \u0111\u1ECBnh: ${err instanceof Error ? err.message : "kh\xF4ng r\xF5"}`
+      );
+    });
   }
   loadPersistedMeta() {
     try {
@@ -5021,8 +5203,16 @@ var QemuInstaller = class {
     return sanitizeSetupStateForRole(this.getState(), isAdmin);
   }
   async ensureRuntimeStarted(trigger) {
+    const copiedPreload = tryCopyPreloadedImages(PRELOAD_ANDROID_IMAGES_DIR, IMAGES_DIR);
+    if (copiedPreload.length > 0) {
+      this.pushLog("info", `\u0110\xE3 n\u1EA1p ${copiedPreload.length} Android image c\xF3 s\u1EB5n t\u1EEB Docker preload.`);
+    }
     const inspected = await this.inspect();
-    if (inspected.phase === "Ready" || inspected.running) {
+    if (inspected.phase === "Ready") {
+      this.notifyRuntimeReady();
+      return inspected;
+    }
+    if (inspected.running) {
       return inspected;
     }
     if (this.autoAttemptedThisBoot) {
@@ -5031,7 +5221,9 @@ var QemuInstaller = class {
     this.autoAttemptedThisBoot = true;
     this.state.autoAttempted = true;
     this.pushLog("info", `T\u1EF1 \u0111\u1ED9ng kh\u1EDFi t\u1EA1o ki\u1EC3m tra runtime (ngu\u1ED3n: ${trigger}).`);
-    return this.startSetup();
+    return this.startSetup({
+      downloadOfficialImage: shouldAutoDownloadAndroidImage()
+    });
   }
   startSetup(options = {}) {
     if (this.state.running || this.setupPromise) {
@@ -5262,6 +5454,7 @@ var QemuInstaller = class {
         this.state.progressPercent = 100;
         this.setPhase("Ready", "External VM Worker");
         this.savePersistedMeta({ lastVerifiedAt: (/* @__PURE__ */ new Date()).toISOString(), lastError: null });
+        this.notifyRuntimeReady();
         return;
       }
       this.setStep("checking_docker", "running", "Checking Docker availability");
@@ -5494,7 +5687,16 @@ var QemuInstaller = class {
       }
       this.setStep("verifying_qemu", "completed", ver.stdout.split("\n")[0] || "Verified");
       this.pushLog("info", `X\xE1c minh th\u1EF1c thi QEMU th\xE0nh c\xF4ng: ${ver.stdout.split("\n")[0]}`);
-      const validImages = verifiedQemuCaps.androidImagesFound.filter(isLikelyValidDiskImageFile);
+      const preloadedCopied = tryCopyPreloadedImages(PRELOAD_ANDROID_IMAGES_DIR, IMAGES_DIR);
+      if (preloadedCopied.length > 0) {
+        this.pushLog(
+          "info",
+          `\u0110\xE3 t\u1EF1 \u0111\u1ED9ng sao ch\xE9p Android 15 image t\u1EEB Docker preload: ${preloadedCopied.map((p) => path8.basename(p)).join(", ")}`
+        );
+      }
+      const postPreloadCaps = preloadedCopied.length > 0 ? probeHostCapabilities() : verifiedQemuCaps;
+      const validImages = postPreloadCaps.androidImagesFound.filter(isLikelyValidDiskImageFile);
+      const shouldDownloadOfficialImage = options.downloadOfficialImage ?? shouldAutoDownloadAndroidImage();
       if (validImages.length > 0) {
         this.state.imageFound = true;
         this.state.imageIntegrityOk = true;
@@ -5531,7 +5733,7 @@ var QemuInstaller = class {
         this.state.imageIntegrityOk = true;
         this.setStep("downloading_android_image", "completed", "Downloaded and verified");
         this.savePersistedMeta({ imageSha256: dl.sha256 || null });
-      } else if (options.downloadOfficialImage) {
+      } else if (shouldDownloadOfficialImage) {
         this.setStep("downloading_android_image", "running", "Resolving official Android 15 AOSP manifest");
         this.setPhase("Downloading Android Image", "Google SDK Android 15 (AOSP)");
         try {
@@ -5575,15 +5777,24 @@ var QemuInstaller = class {
           const extractDir = path8.join(IMAGES_DIR, `android-35-${asset.abi}`);
           fs8.mkdirSync(extractDir, { recursive: true });
           const ex = await runExec("unzip", ["-o", zipPath, "-d", extractDir], 10 * 60 * 1e3);
+          fs8.rmSync(zipPath, { force: true });
           if (!ex.ok) {
+            fs8.rmSync(extractDir, { recursive: true, force: true });
             throw new Error(`Gi\u1EA3i n\xE9n Android 15 image th\u1EA5t b\u1EA1i: ${ex.stderr || `exit=${ex.code}`}`);
           }
-          const candidateSys = path8.join(extractDir, asset.abi, "system.img");
+          const abiDir = path8.join(extractDir, asset.abi);
+          const candidateSys = path8.join(abiDir, "system.img");
           const targetSys = path8.join(IMAGES_DIR, "android-15-system.img");
           if (fs8.existsSync(candidateSys)) {
-            fs8.copyFileSync(candidateSys, targetSys);
+            fs8.renameSync(candidateSys, targetSys);
           }
-          fs8.rmSync(zipPath, { force: true });
+          for (const companion of COMPANION_BOOT_FILES) {
+            const srcCompanion = path8.join(abiDir, companion);
+            if (fs8.existsSync(srcCompanion)) {
+              fs8.renameSync(srcCompanion, path8.join(IMAGES_DIR, companion));
+            }
+          }
+          fs8.rmSync(extractDir, { recursive: true, force: true });
           const postCaps = probeHostCapabilities();
           const postImages = postCaps.androidImagesFound.filter(isLikelyValidDiskImageFile);
           if (postImages.length === 0) {
@@ -5603,8 +5814,8 @@ var QemuInstaller = class {
         }
       } else {
         this.state.lastError = null;
-        this.state.adminDetails = 'QEMU 11.0.0 \u0111\xE3 s\u1EB5n s\xE0ng. Nh\u1EA5n "T\u1EA3i Android 15 Image" \u0111\u1EC3 t\u1EA3i g\xF3i ch\xEDnh th\u1EE9c t\u1EEB Google SDK b\u1EB1ng curl, ho\u1EB7c ch\xE9p t\u1EC7p .img/.qcow2 v\xE0o ./data/images.';
-        this.state.hostingGuidance = "B\u1EA1n c\u0169ng c\xF3 th\u1EC3 \u0111\u1EB7t bi\u1EBFn m\xF4i tr\u01B0\u1EDDng ANDROID_IMAGE_URL ho\u1EB7c mount th\u01B0 m\u1EE5c ./data/images khi ch\u1EA1y Docker (docker compose up -d --build).";
+        this.state.adminDetails = 'QEMU \u0111\xE3 s\u1EB5n s\xE0ng. Trong production/Docker, h\u1EC7 th\u1ED1ng t\u1EF1 \u0111\u1ED9ng t\u1EA3i Android 15 Image. T\u1EA1i ch\u1EBF \u0111\u1ED9 ph\xE1t tri\u1EC3n, nh\u1EA5n "T\u1EA3i Android 15 Image" ho\u1EB7c \u0111\u1EB7t AUTO_DOWNLOAD_ANDROID_IMAGE=true \u0111\u1EC3 t\u1EA3i ngay.';
+        this.state.hostingGuidance = "B\u1EA1n c\u0169ng c\xF3 th\u1EC3 \u0111\u1EB7t bi\u1EBFn m\xF4i tr\u01B0\u1EDDng ANDROID_IMAGE_URL ho\u1EB7c mount ./data/images khi ch\u1EA1y Docker (docker compose up -d --build).";
         this.setStep("downloading_android_image", "pending", "Waiting for Android 15 image (.img/.qcow2)");
         this.pushLog("info", "QEMU \u0111\xE3 s\u1EB5n s\xE0ng \u2014 \u0111ang ch\u1EDD Android 15 image trong ./data/images.");
         this.setPhase("Waiting for Android Image", "android-15 (.img/.qcow2)");
@@ -5630,6 +5841,7 @@ var QemuInstaller = class {
       this.state.progressPercent = 100;
       this.setPhase("Ready", "Runtime ready");
       this.savePersistedMeta({ lastVerifiedAt: (/* @__PURE__ */ new Date()).toISOString(), lastError: null });
+      this.notifyRuntimeReady();
     } catch (err) {
       this.state.lastError = err instanceof Error ? err.message : "L\u1ED7i kh\xF4ng x\xE1c \u0111\u1ECBnh khi thi\u1EBFt l\u1EADp runtime.";
       this.state.adminDetails = this.state.lastError;
@@ -7855,6 +8067,7 @@ async function bootstrapServer() {
     console.log(
       `[Host Probe] mode=${caps.recommendedRuntimeMode}, kvm=${caps.kvmAvailable}, qemu_x86=${caps.qemuX86Available}, adb=${caps.adbAvailable}, images=${caps.androidImagesFound.length}`
     );
+    qemuInstaller.setOnRuntimeReadyCallback(() => vmManager.ensureDefaultVmReady());
     void qemuInstaller.ensureRuntimeStarted("boot").catch((err) => {
       console.error("[QEMU Setup] Boot inspection warning:", err);
     });

@@ -160,6 +160,8 @@ export function VmStreamPane({
   const micRafRef = useRef<number | null>(null);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const fsStageRef = useRef<HTMLDivElement | null>(null);
+  const enteredNativeFsRef = useRef(false);
 
   useEffect(() => {
     if (vm.sensors?.rotation) {
@@ -168,10 +170,38 @@ export function VmStreamPane({
   }, [vm.sensors?.rotation]);
 
   useEffect(() => {
-    const onFs = () => setFullscreen(Boolean(document.fullscreenElement));
+    const onFs = () => {
+      const isNativeFs = Boolean(document.fullscreenElement);
+      if (isNativeFs) {
+        enteredNativeFsRef.current = true;
+        setFullscreen(true);
+      } else if (enteredNativeFsRef.current) {
+        enteredNativeFsRef.current = false;
+        setFullscreen(false);
+      }
+    };
     document.addEventListener('fullscreenchange', onFs);
     return () => document.removeEventListener('fullscreenchange', onFs);
   }, []);
+
+  useEffect(() => {
+    if (!fullscreen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setFullscreen(false);
+        if (document.fullscreenElement) {
+          void document.exitFullscreen?.().catch(() => {});
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [fullscreen]);
 
   // Cleanup camera & microphone tracks on unmount
   const stopCamera = useCallback(() => {
@@ -487,12 +517,22 @@ export function VmStreamPane({
   }, [kbdEnabled, kbdGlobal, screenFocused, onSendInput]);
 
   const toggleFullscreen = async () => {
-    if (!containerRef.current) return;
-    if (!document.fullscreenElement) {
-      await containerRef.current.requestFullscreen?.();
-    } else {
-      await document.exitFullscreen?.();
+    if (fullscreen) {
+      setFullscreen(false);
+      if (document.fullscreenElement) {
+        await document.exitFullscreen?.().catch(() => {});
+      }
+      return;
     }
+    setFullscreen(true);
+    window.requestAnimationFrame(() => {
+      const target = fsStageRef.current;
+      if (target && typeof target.requestFullscreen === 'function' && !document.fullscreenElement) {
+        target.requestFullscreen().catch(() => {
+          // Graceful fallback: CSS fixed 100dvh stage stays active
+        });
+      }
+    });
   };
 
   const toAndroidCoords = (clientX: number, clientY: number, rect: DOMRect) => {
@@ -696,12 +736,322 @@ export function VmStreamPane({
           ? tr('Worker kết nối', 'Connected Worker')
           : tr('Đang chờ môi trường', 'Waiting for runtime');
 
+  const basePhoneWidth = isLandscape ? 520 : 310;
+  const phoneWidthPx = Math.round(basePhoneWidth * zoom);
+
+  const renderScreenSurface = (inFullscreenStage: boolean) => (
+    <div
+      role="application"
+      tabIndex={0}
+      aria-label={tr(`Màn hình CloudPhone ${vm.name} (${vm.displayId})`, `CloudPhone screen ${vm.name} (${vm.displayId})`)}
+      onFocus={() => setScreenFocused(true)}
+      onBlur={() => setScreenFocused(false)}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp}
+      onPointerCancel={handlePointerUp}
+      onWheel={handleWheelPinch}
+      style={{ touchAction: 'none' }}
+      className={`relative flex select-none flex-col items-center justify-between overflow-hidden rounded-[26px] bg-[#0F172A] px-4 py-5 text-center text-white cursor-crosshair outline-none ${
+        screenFocused ? 'ring-2 ring-[#0A66FF]' : ''
+      } ${
+        inFullscreenStage
+          ? isLandscape
+            ? 'w-full max-h-full aspect-[17.5/9]'
+            : 'w-full max-h-full aspect-[9/17.5]'
+          : isLandscape
+            ? 'w-full aspect-[17.5/9]'
+            : 'w-full aspect-[9/17.5]'
+      }`}
+    >
+      {/* Real MJPEG stream (hidden until first frame loads) */}
+      {vm.status === 'running' && effectiveMode === 'mjpeg' && (
+        <img
+          key={`mjpeg-${vm.id}-${mjpegNonce}-${targetFps}-${quality}-${inFullscreenStage ? 'fs' : 'inline'}`}
+          src={`/api/vms/${encodeURIComponent(vm.id)}/stream/mjpeg?fps=${clampFps(targetFps)}&quality=${quality}&v=${mjpegNonce}`}
+          alt={tr(`Luồng màn hình CloudPhone ${vm.name}`, `CloudPhone screen stream ${vm.name}`)}
+          draggable={false}
+          onLoad={() => {
+            setMjpegLoaded(true);
+            setStreamHint(null);
+          }}
+          onError={() => {
+            setMjpegLoaded(false);
+            setEffectiveMode('jpg');
+            setStreamHint(
+              tr(
+                'Luồng MJPEG chưa sẵn sàng — đã tự động chuyển sang chế độ chụp JPG.',
+                'MJPEG stream unavailable — automatically switched to JPG snapshot mode.',
+              ),
+            );
+          }}
+          className={`pointer-events-none absolute inset-0 h-full w-full bg-black object-contain transition-opacity duration-200 ${
+            mjpegLoaded ? 'opacity-100' : 'opacity-0'
+          }`}
+        />
+      )}
+
+      {/* Real JPG snapshot stream */}
+      {vm.status === 'running' && effectiveMode === 'jpg' && jpgUrl && (
+        <img
+          src={jpgUrl}
+          alt={tr(`Khung hình JPG CloudPhone ${vm.name}`, `CloudPhone JPG frame ${vm.name}`)}
+          draggable={false}
+          className="pointer-events-none absolute inset-0 h-full w-full bg-black object-contain"
+        />
+      )}
+
+      {/* Camera punch hole */}
+      <div className="relative z-10 h-2.5 w-2.5 shrink-0 rounded-full bg-black/80 ring-1 ring-white/15" />
+
+      {/* Multi-touch active rings */}
+      {visiblePointers.map((p) => (
+        <span
+          key={p.id}
+          className="pointer-events-none absolute z-20 h-8 w-8 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-[#0A66FF] bg-[#0A66FF]/20"
+          style={{ left: `${p.nx}%`, top: `${p.ny}%` }}
+        />
+      ))}
+
+      {/* Honest Runtime Display when no live frame is rendered yet */}
+      {!(
+        vm.status === 'running' &&
+        ((effectiveMode === 'mjpeg' && mjpegLoaded) ||
+          (effectiveMode === 'jpg' && Boolean(jpgUrl)))
+      ) && (
+        <div className="relative z-10 space-y-2.5 px-2">
+          <p className="font-mono text-[10px] uppercase tracking-wider text-white/50">
+            {vm.androidVersion} · {vm.displayId}
+          </p>
+          <p className="font-display text-base font-semibold leading-snug text-white">
+            {vm.status === 'running'
+              ? effectiveMode === 'jpg'
+                ? tr('Đang chờ khung hình JPG...', 'Waiting for JPG frames...')
+                : tr('Đang chờ luồng MJPEG...', 'Waiting for MJPEG stream...')
+              : vm.status === 'starting'
+                ? tr('Đang khởi động máy ảo...', 'Starting virtual device...')
+                : vm.status === 'error'
+                  ? tr('Không thể khởi động CloudPhone', 'Unable to start CloudPhone')
+                  : tr('Máy ảo đang tắt', 'Virtual device is stopped')}
+          </p>
+          <p className="text-[11px] leading-relaxed text-white/65">
+            {vm.status === 'error'
+              ? tr(
+                  `Vui lòng thử lại hoặc liên hệ hỗ trợ. Mã lỗi: ${vm.lastErrorCode || 'MS-VM-001'}.`,
+                  `Please try again or contact support. Error code: ${vm.lastErrorCode || 'MS-VM-001'}.`,
+                )
+              : vm.status === 'running' && streamHint
+                ? streamHint
+                : vm.runtimeMode === 'unavailable'
+                  ? tr(
+                      'Môi trường ảo hóa chưa sẵn sàng trên máy chủ này. Bạn vẫn có thể kiểm tra đa chạm, xoay màn hình, cảm biến và bàn phím.',
+                      'The virtualization runtime is not ready on this server yet. You can still test multi-touch, rotation, sensors, and keyboard controls.',
+                    )
+                  : kbdEnabled
+                    ? tr(
+                        'Chế độ Bàn phím đang BẬT — chạm vào màn hình để mở bàn phím thiết bị và gõ trực tiếp.',
+                        'Keyboard mode is ON — tap the screen to open your device keyboard and type directly.',
+                      )
+                    : tr(
+                        'Chạm, giữ, vuốt, đa chạm (Ctrl+Cuộn để pinch) để điều khiển qua WebSocket.',
+                        'Tap, hold, swipe, multi-touch (Ctrl+Scroll to pinch) to control over WebSocket.',
+                      )}
+          </p>
+
+          {vm.status === 'running' && (
+            <div className="space-y-2 pt-1">
+              <p className="font-mono text-[10px] text-white/45">
+                {effectiveMode.toUpperCase()} · {clampFps(targetFps)} FPS
+                {waitingSec > 0 ? tr(` · Đã chờ ${waitingSec}s`, ` · Waiting ${waitingSec}s`) : ''}
+              </p>
+              <div className="flex flex-wrap items-center justify-center gap-1.5">
+                <button
+                  type="button"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onPointerUp={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setStreamMode('jpg');
+                    setEffectiveMode('jpg');
+                  }}
+                  className="rounded-full bg-[#0A66FF] px-3 py-1 text-[10px] font-medium text-white hover:bg-[#0052D6]"
+                >
+                  {tr('Chụp JPG', 'JPG mode')}
+                </button>
+                <button
+                  type="button"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onPointerUp={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setStreamMode('mjpeg');
+                    setEffectiveMode('mjpeg');
+                    setMjpegLoaded(false);
+                    setMjpegNonce((n) => n + 1);
+                  }}
+                  className="rounded-full bg-white/15 px-3 py-1 text-[10px] font-medium text-white hover:bg-white/25"
+                >
+                  {tr('Thử MJPEG', 'Try MJPEG')}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {vm.status === 'error' && onCreateSupportForVm && (
+            <button
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onPointerUp={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                onCreateSupportForVm(vm.displayId);
+              }}
+              className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-[#0A66FF] px-3.5 py-1.5 text-[11px] font-medium text-white hover:bg-[#0052D6]"
+            >
+              <LifeBuoy className="h-3.5 w-3.5" />
+              <span>{tr('Tạo vé hỗ trợ ngay', 'Create support ticket')}</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Navigation pill */}
+      <div className="relative z-10 h-1 w-20 shrink-0 rounded-full bg-white/30" />
+    </div>
+  );
+
+  const renderNavControls = (darkSurface: boolean) => {
+    const btnClass = darkSurface
+      ? 'inline-flex items-center gap-1 rounded-full bg-white/12 px-3 py-1.5 text-xs font-medium text-white hover:bg-white/20 active:bg-white/25'
+      : 'inline-flex items-center gap-1.5 rounded-full bg-[#F3F4F6] px-3.5 py-2 text-xs font-medium text-[#111827] hover:bg-[#E5E7EB] dark:bg-white/10 dark:text-slate-100 dark:hover:bg-white/15';
+    const iconBtnClass = darkSurface
+      ? 'rounded-full bg-white/12 p-1.5 text-white hover:bg-white/20 active:bg-white/25'
+      : 'rounded-full bg-[#F3F4F6] p-2 text-[#111827] hover:bg-[#E5E7EB] dark:bg-white/10 dark:text-slate-100';
+    return (
+      <>
+        <button
+          type="button"
+          onClick={() => onSendInput({ type: 'key', key: 'back' })}
+          className={btnClass}
+        >
+          <ChevronLeft className="h-3.5 w-3.5" />
+          <span>Back</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => onSendInput({ type: 'key', key: 'home' })}
+          className={btnClass}
+        >
+          <Circle className="h-3.5 w-3.5" />
+          <span>Home</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => onSendInput({ type: 'key', key: 'recents' })}
+          className={btnClass}
+        >
+          <Square className="h-3 w-3" />
+          <span>{tr('Đa nhiệm', 'Recents')}</span>
+        </button>
+        <button
+          type="button"
+          aria-label={tr('Giảm âm lượng', 'Volume down')}
+          onClick={() => onSendInput({ type: 'key', key: 'vol_down' })}
+          className={iconBtnClass}
+        >
+          <Volume1 className="h-4 w-4" />
+        </button>
+        <button
+          type="button"
+          aria-label={tr('Tăng âm lượng', 'Volume up')}
+          onClick={() => onSendInput({ type: 'key', key: 'vol_up' })}
+          className={iconBtnClass}
+        >
+          <Volume2 className="h-4 w-4" />
+        </button>
+        <button
+          type="button"
+          aria-label={tr('Phím nguồn', 'Power button')}
+          onClick={() => onSendInput({ type: 'key', key: 'power' })}
+          className={iconBtnClass}
+        >
+          <Power className="h-4 w-4" />
+        </button>
+      </>
+    );
+  };
+
   return (
-    <div ref={containerRef} className="grid gap-6 lg:grid-cols-12">
+    <div ref={containerRef} className="grid min-w-0 max-w-full gap-6 lg:grid-cols-12">
+      {/* Dedicated Mobile-First Fullscreen Stage (100dvh, safe-area aware, zero clipping on iOS/Android/Desktop) */}
+      {fullscreen && (
+        <div
+          ref={fsStageRef}
+          data-testid="phone-fullscreen-stage"
+          role="dialog"
+          aria-modal="true"
+          aria-label={tr(`Toàn màn hình ${vm.name}`, `Fullscreen ${vm.name}`)}
+          className="fixed inset-0 z-[9999] flex h-[100dvh] w-[100dvw] flex-col items-center justify-between overflow-hidden bg-[#090D16] px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))] text-white"
+        >
+          <div className="relative z-20 flex w-full shrink-0 items-center justify-between gap-2 pb-1">
+            <div className="flex min-w-0 items-center gap-2 text-xs text-white/80">
+              <span className="truncate font-mono font-semibold text-white">{vm.displayId}</span>
+              <span aria-hidden="true">·</span>
+              <span className="shrink-0 font-mono text-[#60A5FA]">
+                {effectiveMode.toUpperCase()} {clampFps(targetFps)}fps
+              </span>
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                aria-label={tr('Xoay màn hình', 'Rotate screen')}
+                onClick={() => triggerRotation(isLandscape ? 'portrait' : 'landscape')}
+                className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-white/12 text-white hover:bg-white/20"
+              >
+                <RotateCw className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                aria-label={tr('Thoát toàn màn hình', 'Exit fullscreen')}
+                onClick={() => void toggleFullscreen()}
+                className="inline-flex h-9 items-center gap-1.5 rounded-full bg-white/15 px-3 text-xs font-medium text-white hover:bg-white/25"
+              >
+                <Minimize2 className="h-4 w-4" />
+                <span>{tr('Thoát', 'Exit')}</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="relative flex min-h-0 w-full flex-1 items-center justify-center overflow-hidden py-2">
+            <div
+              data-testid="phone-fullscreen-frame"
+              style={{
+                width: isLandscape
+                  ? 'min(100%, 960px, calc((100dvh - 10.5rem) * 17.5 / 9))'
+                  : 'min(100%, calc((100dvh - 10.5rem) * 9 / 17.5))',
+              }}
+              className={`${shaking ? 'animate-moon-shake' : ''} flex max-h-full max-w-full items-center justify-center rounded-[32px] bg-[#05080F] p-1.5 shadow-[0_24px_60px_rgba(0,0,0,0.65)] ring-1 ring-white/15`}
+            >
+              {renderScreenSurface(true)}
+            </div>
+          </div>
+
+          <div
+            data-testid="phone-fullscreen-nav"
+            className="relative z-20 flex w-full shrink-0 flex-wrap items-center justify-center gap-1.5 pt-2"
+          >
+            {renderNavControls(true)}
+          </div>
+        </div>
+      )}
+
       {/* Screen Frame */}
-      <div className="moon-card flex flex-col items-center justify-start rounded-[28px] p-6 lg:col-span-8">
-        <div className="mb-4 flex w-full flex-wrap items-center justify-between gap-3 text-xs text-[#6B7280] dark:text-slate-400">
-          <div className="flex flex-wrap items-center gap-2">
+      <div className="moon-card flex min-w-0 max-w-full flex-col items-center justify-start rounded-[28px] p-4 sm:p-6 lg:col-span-8">
+        <div
+          data-testid="phone-toolbar"
+          className="relative z-20 mb-4 flex w-full shrink-0 flex-wrap items-center justify-between gap-2 text-xs text-[#6B7280] dark:text-slate-400"
+        >
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
             <span
               className={
                 wsConnected
@@ -726,274 +1076,69 @@ export function VmStreamPane({
             <span className="font-mono text-[#111827] dark:text-slate-200">{vm.displayId}</span>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex shrink-0 items-center gap-1 rounded-xl bg-[#F3F4F6] p-1 dark:bg-white/10">
             <button
               type="button"
+              data-testid="phone-zoom-out"
               aria-label={tr('Thu nhỏ màn hình', 'Zoom out screen')}
               onClick={() => setZoom((z) => Math.max(0.7, Number((z - 0.1).toFixed(1))))}
-              className="rounded-lg p-1.5 hover:bg-[#F3F4F6] dark:hover:bg-white/10"
+              className="rounded-lg p-1.5 hover:bg-white dark:hover:bg-white/15"
             >
-              <ZoomOut className="h-4 w-4 text-[#374151] dark:text-slate-300" />
+              <ZoomOut className="h-4 w-4 text-[#111827] dark:text-slate-200" />
             </button>
-            <span className="w-12 text-center font-mono tabular-nums text-[#111827] dark:text-white">
+            <span
+              data-testid="phone-zoom-value"
+              className="w-11 text-center font-mono text-[11px] font-semibold tabular-nums text-[#111827] dark:text-white"
+            >
               {Math.round(zoom * 100)}%
             </span>
             <button
               type="button"
+              data-testid="phone-zoom-in"
               aria-label={tr('Phóng to màn hình', 'Zoom in screen')}
-              onClick={() => setZoom((z) => Math.min(1.25, Number((z + 0.1).toFixed(1))))}
-              className="rounded-lg p-1.5 hover:bg-[#F3F4F6] dark:hover:bg-white/10"
+              onClick={() => setZoom((z) => Math.min(1.4, Number((z + 0.1).toFixed(1))))}
+              className="rounded-lg p-1.5 hover:bg-white dark:hover:bg-white/15"
             >
-              <ZoomIn className="h-4 w-4 text-[#374151] dark:text-slate-300" />
+              <ZoomIn className="h-4 w-4 text-[#111827] dark:text-slate-200" />
             </button>
+            <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-black/10 dark:bg-white/15" />
             <button
               type="button"
+              data-testid="phone-fullscreen-btn"
               aria-label={fullscreen ? tr('Thoát toàn màn hình', 'Exit fullscreen') : tr('Toàn màn hình', 'Fullscreen')}
               onClick={() => void toggleFullscreen()}
-              className="rounded-lg p-1.5 hover:bg-[#F3F4F6] dark:hover:bg-white/10"
+              className="rounded-lg p-1.5 hover:bg-white dark:hover:bg-white/15"
             >
               {fullscreen ? (
-                <Minimize2 className="h-4 w-4 text-[#374151] dark:text-slate-300" />
+                <Minimize2 className="h-4 w-4 text-[#111827] dark:text-slate-200" />
               ) : (
-                <Maximize2 className="h-4 w-4 text-[#374151] dark:text-slate-300" />
+                <Maximize2 className="h-4 w-4 text-[#111827] dark:text-slate-200" />
               )}
             </button>
           </div>
         </div>
 
-        {/* Pixel-inspired device viewport with dynamic rotation & shake */}
-        <div
-          className={`origin-top transition-transform duration-200 ${shaking ? 'animate-moon-shake' : ''}`}
-          style={{ transform: `scale(${zoom})` }}
-        >
-          <div
-            className={`rounded-[36px] bg-[#111827] p-2.5 shadow-[0_24px_56px_rgba(17,24,39,0.28)] ring-1 ring-black/10 transition-all duration-300 dark:bg-[#05080F] dark:ring-white/15 ${
-              isLandscape ? 'w-[440px] max-w-full' : 'w-[256px]'
-            }`}
-          >
+        {/* Layout-safe device viewport: zooming changes actual layout width so controls NEVER overlap */}
+        {!fullscreen && (
+          <div className="relative z-0 flex min-w-0 max-w-full w-full justify-center overflow-x-auto pb-1">
             <div
-              role="application"
-              tabIndex={0}
-              aria-label={tr(`Màn hình CloudPhone ${vm.name} (${vm.displayId})`, `CloudPhone screen ${vm.name} (${vm.displayId})`)}
-              onFocus={() => setScreenFocused(true)}
-              onBlur={() => setScreenFocused(false)}
-              onPointerDown={handlePointerDown}
-              onPointerMove={handlePointerMove}
-              onPointerUp={handlePointerUp}
-              onPointerCancel={handlePointerUp}
-              onWheel={handleWheelPinch}
-              style={{ touchAction: 'none' }}
-              className={`relative flex w-full select-none flex-col items-center justify-between overflow-hidden rounded-[26px] bg-[#0F172A] px-4 py-5 text-center text-white cursor-crosshair outline-none ${
-                screenFocused ? 'ring-2 ring-[#0A66FF]' : ''
-              } ${isLandscape ? 'aspect-[17.5/9]' : 'aspect-[9/17.5]'}`}
+              data-testid="phone-frame"
+              style={{ width: `${phoneWidthPx}px`, maxWidth: '100%' }}
+              className={`rounded-[36px] bg-[#111827] p-2.5 shadow-[0_24px_56px_rgba(17,24,39,0.28)] ring-1 ring-black/10 transition-[width] duration-200 dark:bg-[#05080F] dark:ring-white/15 ${
+                shaking ? 'animate-moon-shake' : ''
+              }`}
             >
-              {/* Real MJPEG stream (hidden until first frame loads) */}
-              {vm.status === 'running' && effectiveMode === 'mjpeg' && (
-                <img
-                  key={`mjpeg-${vm.id}-${mjpegNonce}-${targetFps}-${quality}`}
-                  src={`/api/vms/${encodeURIComponent(vm.id)}/stream/mjpeg?fps=${clampFps(targetFps)}&quality=${quality}&v=${mjpegNonce}`}
-                  alt={tr(`Luồng màn hình CloudPhone ${vm.name}`, `CloudPhone screen stream ${vm.name}`)}
-                  draggable={false}
-                  onLoad={() => {
-                    setMjpegLoaded(true);
-                    setStreamHint(null);
-                  }}
-                  onError={() => {
-                    setMjpegLoaded(false);
-                    setEffectiveMode('jpg');
-                    setStreamHint(
-                      tr(
-                        'Luồng MJPEG chưa sẵn sàng — đã tự động chuyển sang chế độ chụp JPG.',
-                        'MJPEG stream unavailable — automatically switched to JPG snapshot mode.',
-                      ),
-                    );
-                  }}
-                  className={`pointer-events-none absolute inset-0 h-full w-full bg-black object-contain transition-opacity duration-200 ${
-                    mjpegLoaded ? 'opacity-100' : 'opacity-0'
-                  }`}
-                />
-              )}
-
-              {/* Real JPG snapshot stream */}
-              {vm.status === 'running' && effectiveMode === 'jpg' && jpgUrl && (
-                <img
-                  src={jpgUrl}
-                  alt={tr(`Khung hình JPG CloudPhone ${vm.name}`, `CloudPhone JPG frame ${vm.name}`)}
-                  draggable={false}
-                  className="pointer-events-none absolute inset-0 h-full w-full bg-black object-contain"
-                />
-              )}
-
-              {/* Camera punch hole */}
-              <div className="relative z-10 h-2.5 w-2.5 rounded-full bg-black/80 ring-1 ring-white/15" />
-
-              {/* Multi-touch active rings */}
-              {visiblePointers.map((p) => (
-                <span
-                  key={p.id}
-                  className="pointer-events-none absolute z-20 h-8 w-8 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-[#0A66FF] bg-[#0A66FF]/20"
-                  style={{ left: `${p.nx}%`, top: `${p.ny}%` }}
-                />
-              ))}
-
-              {/* Honest Runtime Display when no live frame is rendered yet */}
-              {!(
-                vm.status === 'running' &&
-                ((effectiveMode === 'mjpeg' && mjpegLoaded) ||
-                  (effectiveMode === 'jpg' && Boolean(jpgUrl)))
-              ) && (
-                <div className="relative z-10 space-y-2.5 px-2">
-                  <p className="font-mono text-[10px] uppercase tracking-wider text-white/50">
-                    {vm.androidVersion} · {vm.displayId}
-                  </p>
-                  <p className="font-display text-base font-semibold leading-snug text-white">
-                    {vm.status === 'running'
-                      ? effectiveMode === 'jpg'
-                        ? tr('Đang chờ khung hình JPG...', 'Waiting for JPG frames...')
-                        : tr('Đang chờ luồng MJPEG...', 'Waiting for MJPEG stream...')
-                      : vm.status === 'starting'
-                        ? tr('Đang khởi động máy ảo...', 'Starting virtual device...')
-                        : vm.status === 'error'
-                          ? tr('Không thể khởi động CloudPhone', 'Unable to start CloudPhone')
-                          : tr('Máy ảo đang tắt', 'Virtual device is stopped')}
-                  </p>
-                  <p className="text-[11px] leading-relaxed text-white/65">
-                    {vm.status === 'error'
-                      ? tr(
-                          `Vui lòng thử lại hoặc liên hệ hỗ trợ. Mã lỗi: ${vm.lastErrorCode || 'MS-VM-001'}.`,
-                          `Please try again or contact support. Error code: ${vm.lastErrorCode || 'MS-VM-001'}.`,
-                        )
-                      : vm.status === 'running' && streamHint
-                        ? streamHint
-                        : vm.runtimeMode === 'unavailable'
-                          ? tr(
-                              'Môi trường ảo hóa chưa sẵn sàng trên máy chủ này. Bạn vẫn có thể kiểm tra đa chạm, xoay màn hình, cảm biến và bàn phím.',
-                              'The virtualization runtime is not ready on this server yet. You can still test multi-touch, rotation, sensors, and keyboard controls.',
-                            )
-                          : kbdEnabled
-                            ? tr(
-                                'Chế độ Bàn phím đang BẬT — chạm vào màn hình để mở bàn phím thiết bị và gõ trực tiếp.',
-                                'Keyboard mode is ON — tap the screen to open your device keyboard and type directly.',
-                              )
-                            : tr(
-                                'Chạm, giữ, vuốt, đa chạm (Ctrl+Cuộn để pinch) để điều khiển qua WebSocket.',
-                                'Tap, hold, swipe, multi-touch (Ctrl+Scroll to pinch) to control over WebSocket.',
-                              )}
-                  </p>
-
-                  {vm.status === 'running' && (
-                    <div className="space-y-2 pt-1">
-                      <p className="font-mono text-[10px] text-white/45">
-                        {effectiveMode.toUpperCase()} · {clampFps(targetFps)} FPS
-                        {waitingSec > 0 ? tr(` · Đã chờ ${waitingSec}s`, ` · Waiting ${waitingSec}s`) : ''}
-                      </p>
-                      <div className="flex flex-wrap items-center justify-center gap-1.5">
-                        <button
-                          type="button"
-                          onPointerDown={(e) => e.stopPropagation()}
-                          onPointerUp={(e) => e.stopPropagation()}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setStreamMode('jpg');
-                            setEffectiveMode('jpg');
-                          }}
-                          className="rounded-full bg-[#0A66FF] px-3 py-1 text-[10px] font-medium text-white hover:bg-[#0052D6]"
-                        >
-                          {tr('Chụp JPG', 'JPG mode')}
-                        </button>
-                        <button
-                          type="button"
-                          onPointerDown={(e) => e.stopPropagation()}
-                          onPointerUp={(e) => e.stopPropagation()}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setStreamMode('mjpeg');
-                            setEffectiveMode('mjpeg');
-                            setMjpegLoaded(false);
-                            setMjpegNonce((n) => n + 1);
-                          }}
-                          className="rounded-full bg-white/15 px-3 py-1 text-[10px] font-medium text-white hover:bg-white/25"
-                        >
-                          {tr('Thử MJPEG', 'Try MJPEG')}
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
-                  {vm.status === 'error' && onCreateSupportForVm && (
-                    <button
-                      type="button"
-                      onPointerDown={(e) => e.stopPropagation()}
-                      onPointerUp={(e) => e.stopPropagation()}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onCreateSupportForVm(vm.displayId);
-                      }}
-                      className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-[#0A66FF] px-3.5 py-1.5 text-[11px] font-medium text-white hover:bg-[#0052D6]"
-                    >
-                      <LifeBuoy className="h-3.5 w-3.5" />
-                      <span>{tr('Tạo vé hỗ trợ ngay', 'Create support ticket')}</span>
-                    </button>
-                  )}
-                </div>
-              )}
-
-              {/* Navigation pill */}
-              <div className="relative z-10 h-1 w-20 rounded-full bg-white/30" />
+              {renderScreenSurface(false)}
             </div>
           </div>
-        </div>
+        )}
 
-        {/* Hardware & Android Nav Controls */}
-        <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
-          <button
-            type="button"
-            onClick={() => onSendInput({ type: 'key', key: 'back' })}
-            className="inline-flex items-center gap-1.5 rounded-full bg-[#F3F4F6] px-3.5 py-2 text-xs font-medium text-[#111827] hover:bg-[#E5E7EB] dark:bg-white/10 dark:text-slate-100 dark:hover:bg-white/15"
-          >
-            <ChevronLeft className="h-3.5 w-3.5" />
-            <span>Back</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onSendInput({ type: 'key', key: 'home' })}
-            className="inline-flex items-center gap-1.5 rounded-full bg-[#F3F4F6] px-3.5 py-2 text-xs font-medium text-[#111827] hover:bg-[#E5E7EB] dark:bg-white/10 dark:text-slate-100 dark:hover:bg-white/15"
-          >
-            <Circle className="h-3.5 w-3.5" />
-            <span>Home</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onSendInput({ type: 'key', key: 'recents' })}
-            className="inline-flex items-center gap-1.5 rounded-full bg-[#F3F4F6] px-3.5 py-2 text-xs font-medium text-[#111827] hover:bg-[#E5E7EB] dark:bg-white/10 dark:text-slate-100 dark:hover:bg-white/15"
-          >
-            <Square className="h-3 w-3" />
-            <span>{tr('Đa nhiệm', 'Recents')}</span>
-          </button>
-          <button
-            type="button"
-            aria-label={tr('Giảm âm lượng', 'Volume down')}
-            onClick={() => onSendInput({ type: 'key', key: 'vol_down' })}
-            className="rounded-full bg-[#F3F4F6] p-2 text-[#111827] hover:bg-[#E5E7EB] dark:bg-white/10 dark:text-slate-100"
-          >
-            <Volume1 className="h-4 w-4" />
-          </button>
-          <button
-            type="button"
-            aria-label={tr('Tăng âm lượng', 'Volume up')}
-            onClick={() => onSendInput({ type: 'key', key: 'vol_up' })}
-            className="rounded-full bg-[#F3F4F6] p-2 text-[#111827] hover:bg-[#E5E7EB] dark:bg-white/10 dark:text-slate-100"
-          >
-            <Volume2 className="h-4 w-4" />
-          </button>
-          <button
-            type="button"
-            aria-label={tr('Phím nguồn', 'Power button')}
-            onClick={() => onSendInput({ type: 'key', key: 'power' })}
-            className="rounded-full bg-[#F3F4F6] p-2 text-[#111827] hover:bg-[#E5E7EB] dark:bg-white/10 dark:text-slate-100"
-          >
-            <Power className="h-4 w-4" />
-          </button>
+        {/* Hardware & Android Nav Controls — strictly below phone flow, zero overlap */}
+        <div
+          data-testid="phone-nav-controls"
+          className="relative z-10 mt-5 flex w-full shrink-0 flex-wrap items-center justify-center gap-2"
+        >
+          {renderNavControls(false)}
         </div>
 
         {/* Transparent native IME bridge — never occupies screen space below the phone */}
@@ -1033,7 +1178,7 @@ export function VmStreamPane({
       </div>
 
       {/* Right Control Rail */}
-      <div className="space-y-5 lg:col-span-4">
+      <div className="min-w-0 max-w-full space-y-5 lg:col-span-4">
         {/* Session Telemetry */}
         <div className="moon-card rounded-[24px] p-5">
           <h3 className="font-display text-sm font-semibold text-[#111827] dark:text-white">

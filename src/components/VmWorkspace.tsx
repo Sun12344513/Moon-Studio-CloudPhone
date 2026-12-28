@@ -86,9 +86,9 @@ export function VmWorkspace({
   ];
 
   return (
-    <div className="space-y-6 animate-moon-fade">
+    <div className="min-w-0 max-w-full space-y-6 overflow-x-clip animate-moon-fade">
       {/* Header */}
-      <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+      <div className="flex min-w-0 flex-col gap-4 md:flex-row md:items-center md:justify-between">
         <div className="flex items-start gap-3">
           <button
             type="button"

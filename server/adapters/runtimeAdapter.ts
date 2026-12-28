@@ -78,6 +78,85 @@ export async function findAvailableLocalPort(
   return ephemeral ?? start;
 }
 
+export interface AndroidBootArtifacts {
+  kernelPath: string | null;
+  ramdiskPath: string | null;
+  vendorPath: string | null;
+  hasBootSector: boolean;
+  isIsoOrQcow2: boolean;
+}
+
+function findFirstExisting(candidates: string[]): string | null {
+  for (const c of candidates) {
+    try {
+      if (fs.existsSync(c) && fs.statSync(c).isFile() && fs.statSync(c).size > 0) {
+        return c;
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return null;
+}
+
+function checkHasBootSignature(filePath: string): boolean {
+  try {
+    const fd = fs.openSync(filePath, 'r');
+    try {
+      const buf = Buffer.alloc(512);
+      const read = fs.readSync(fd, buf, 0, 512, 0);
+      if (read < 512) return false;
+      if (buf[510] === 0x55 && buf[511] === 0xaa) return true;
+      if (buf[0] === 0x7f && buf[1] === 0x45 && buf[2] === 0x4c && buf[3] === 0x46) return true;
+      return false;
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return false;
+  }
+}
+
+export function detectAndroidBootArtifacts(imagePath: string): AndroidBootArtifacts {
+  const ext = path.extname(imagePath).toLowerCase();
+  const isIsoOrQcow2 = ext === '.iso' || ext === '.qcow2';
+  const dir = path.dirname(imagePath);
+
+  const searchDirs: string[] = [dir];
+  try {
+    if (fs.existsSync(dir)) {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (entry.isDirectory() && /^android-35-/i.test(entry.name)) {
+          const sub = path.join(dir, entry.name);
+          searchDirs.push(sub);
+          for (const inner of fs.readdirSync(sub, { withFileTypes: true })) {
+            if (inner.isDirectory()) searchDirs.push(path.join(sub, inner.name));
+          }
+        }
+      }
+    }
+  } catch {
+    // ignore scan failures
+  }
+
+  const kernelCandidates: string[] = [];
+  const ramdiskCandidates: string[] = [];
+  const vendorCandidates: string[] = [];
+  for (const d of searchDirs) {
+    kernelCandidates.push(path.join(d, 'kernel-ranchu'), path.join(d, 'kernel-ranchu-64'), path.join(d, 'kernel'));
+    ramdiskCandidates.push(path.join(d, 'ramdisk.img'), path.join(d, 'initrd.img'));
+    vendorCandidates.push(path.join(d, 'vendor.img'));
+  }
+
+  return {
+    kernelPath: findFirstExisting(kernelCandidates),
+    ramdiskPath: findFirstExisting(ramdiskCandidates),
+    vendorPath: findFirstExisting(vendorCandidates),
+    hasBootSector: isIsoOrQcow2 ? true : checkHasBootSignature(imagePath),
+    isIsoOrQcow2,
+  };
+}
+
 /**
  * Decoupled QEMU Runtime Adapter.
  * Strictly prioritizes NO-KVM TCG software emulation so Moon Studio CloudPhone
@@ -153,6 +232,9 @@ export function buildQemuLaunchPlan(
   const adbPort = options?.adbPort ?? vm.adbPort ?? 5555;
   const vncPort = options?.vncPort ?? vm.vncPort ?? 5900;
   const vncDisplay = Math.max(0, vncPort - 5900);
+  const artifacts = detectAndroidBootArtifacts(imagePath);
+  const imgExt = path.extname(imagePath).toLowerCase();
+  const driveFormat = imgExt === '.qcow2' ? 'qcow2' : 'raw';
 
   const args: string[] = [];
   if (options?.biosDir && fs.existsSync(options.biosDir)) {
@@ -163,18 +245,33 @@ export function buildQemuLaunchPlan(
     '-name', vm.displayId,
     '-m', String(vm.ramMb),
     '-smp', String(vm.cpuCores),
-    '-drive', `file=${imagePath},format=raw,if=virtio,readonly=on`,
   );
+
+  if (imgExt === '.iso') {
+    args.push('-cdrom', imagePath, '-boot', 'd');
+  } else {
+    args.push('-drive', `file=${imagePath},format=${driveFormat},if=virtio,readonly=on`);
+  }
+
+  if (artifacts.vendorPath) {
+    args.push('-drive', `file=${artifacts.vendorPath},format=raw,if=virtio,readonly=on`);
+  }
 
   if (fs.existsSync(diskPath)) {
     args.push('-drive', `file=${diskPath},format=qcow2,if=virtio`);
   }
 
+  if (artifacts.kernelPath && artifacts.ramdiskPath) {
+    args.push(
+      '-kernel', artifacts.kernelPath,
+      '-initrd', artifacts.ramdiskPath,
+      '-append', 'console=ttyS0 androidboot.hardware=ranchu androidboot.selinux=permissive',
+    );
+  }
+
   if (useKvm) {
-    // Optional KVM accelerator when host explicitly permits it
     args.push('-accel', 'kvm', '-cpu', 'host');
   } else {
-    // Primary NO-KVM compatible software emulation (TCG)
     args.push('-accel', 'tcg,thread=multi', '-cpu', caps.qemuX86Available ? 'max' : 'cortex-a72');
   }
 
@@ -200,13 +297,19 @@ export function buildQemuLaunchPlan(
     args.push('-nic', 'none');
   }
 
+  let reason = useKvm
+    ? 'Chạy QEMU với tăng tốc phần cứng KVM tùy chọn.'
+    : 'Chạy QEMU ở chế độ TCG (NO KVM) tương thích đa nền tảng.';
+  if (!artifacts.isIsoOrQcow2 && !artifacts.hasBootSector && (!artifacts.kernelPath || !artifacts.ramdiskPath)) {
+    reason +=
+      ' Lưu ý: tệp image raw này thiếu bootloader và thiếu kernel-ranchu/ramdisk.img đi kèm — SeaBIOS có thể dừng ở "Booting from Hard Disk...". Hãy dùng image bootable (.iso/.qcow2 Android-x86/BlissOS) hoặc đặt đầy đủ kernel-ranchu + ramdisk.img cùng thư mục image.';
+  }
+
   return {
     mode,
     binary: qemuBin,
     args,
-    reason: useKvm
-      ? 'Chạy QEMU với tăng tốc phần cứng KVM tùy chọn.'
-      : 'Chạy QEMU ở chế độ TCG (NO KVM) tương thích đa nền tảng.',
+    reason,
     errorCode: null,
     netdevMode,
   };

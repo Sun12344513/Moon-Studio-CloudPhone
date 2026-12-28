@@ -14,6 +14,8 @@ import {
   qemuInstaller,
   resolveDefaultStaticQemuSource,
   sanitizeSetupStateForRole,
+  shouldAutoDownloadAndroidImage,
+  tryCopyPreloadedImages,
   verifySha1IfProvided,
   verifySha256IfProvided,
 } from './qemuInstaller.js';
@@ -76,32 +78,38 @@ test('isLikelyValidDiskImageFile rejects empty, tiny, or HTML error files and ac
 });
 
 test('qemuInstaller exposes valid state shape and locks duplicate concurrent startSetup calls', async () => {
-  const s1 = qemuInstaller.startSetup();
-  const s2 = qemuInstaller.startSetup();
-  assert.equal(s1.running, true);
-  assert.equal(s2.running, true);
-  assert.equal(s1.startedAt, s2.startedAt);
-  // Wait briefly for container inspection to settle
-  await new Promise((r) => setTimeout(r, 1200));
-  const after = qemuInstaller.getState();
-  assert.ok(
-    [
-      'Checking Environment',
-      'Checking Docker',
-      'Checking QEMU',
-      'Downloading QEMU',
-      'Installing QEMU',
-      'Verifying QEMU',
-      'Downloading Android Image',
-      'Downloading Android 15 Image',
-      'Configuring Runtime',
-      'Waiting for Android Image',
-      'Ready',
-      'Installation Failed',
-    ].includes(after.phase),
-  );
-  assert.equal(after.steps.length, 9);
-  assert.equal(after.bytesDownloaded, null);
+  const prevAuto = process.env.AUTO_DOWNLOAD_ANDROID_IMAGE;
+  process.env.AUTO_DOWNLOAD_ANDROID_IMAGE = 'false';
+  try {
+    const s1 = qemuInstaller.startSetup({ downloadOfficialImage: false });
+    const s2 = qemuInstaller.startSetup({ downloadOfficialImage: false });
+    assert.equal(s1.running, true);
+    assert.equal(s2.running, true);
+    assert.equal(s1.startedAt, s2.startedAt);
+    await new Promise((r) => setTimeout(r, 1200));
+    const after = qemuInstaller.getState();
+    assert.ok(
+      [
+        'Checking Environment',
+        'Checking Docker',
+        'Checking QEMU',
+        'Downloading QEMU',
+        'Installing QEMU',
+        'Verifying QEMU',
+        'Downloading Android Image',
+        'Downloading Android 15 Image',
+        'Configuring Runtime',
+        'Waiting for Android Image',
+        'Ready',
+        'Installation Failed',
+      ].includes(after.phase),
+    );
+    assert.equal(after.steps.length, 9);
+    assert.equal(after.bytesDownloaded, null);
+  } finally {
+    if (prevAuto !== undefined) process.env.AUTO_DOWNLOAD_ANDROID_IMAGE = prevAuto;
+    else delete process.env.AUTO_DOWNLOAD_ANDROID_IMAGE;
+  }
 });
 
 test('ORDERED_SETUP_STEP_DEFS defines the exact 9 ordered setup steps', () => {
@@ -250,5 +258,40 @@ test('verifySha1IfProvided validates exact SHA-1 checksums and rejects mismatche
     assert.ok(bad.error?.includes('SHA-1'));
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('shouldAutoDownloadAndroidImage defaults on in production, off in dev tmpfs, and respects explicit overrides', () => {
+  assert.equal(shouldAutoDownloadAndroidImage({ NODE_ENV: 'production' }), true);
+  assert.equal(shouldAutoDownloadAndroidImage({ NODE_ENV: 'development' }), false);
+  assert.equal(shouldAutoDownloadAndroidImage({ NODE_ENV: 'development', AUTO_DOWNLOAD_ANDROID_IMAGE: 'true' }), true);
+  assert.equal(shouldAutoDownloadAndroidImage({ NODE_ENV: 'production', AUTO_DOWNLOAD_ANDROID_IMAGE: 'false' }), false);
+  assert.equal(shouldAutoDownloadAndroidImage({ NODE_ENV: 'production', AUTO_DOWNLOAD_ANDROID_IMAGE: '0' }), false);
+});
+
+test('tryCopyPreloadedImages copies valid image and companion boot files only when target is empty', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'moon-preload-'));
+  const preloadDir = path.join(tmpRoot, 'preload');
+  const targetDir = path.join(tmpRoot, 'target');
+  fs.mkdirSync(preloadDir, { recursive: true });
+  fs.mkdirSync(targetDir, { recursive: true });
+
+  try {
+    fs.writeFileSync(path.join(preloadDir, 'android-15-system.img'), Buffer.alloc(1024 * 1024 + 64, 0x55));
+    fs.writeFileSync(path.join(preloadDir, 'kernel-ranchu'), Buffer.from('fake-kernel-bytes'));
+    fs.writeFileSync(path.join(preloadDir, 'ramdisk.img'), Buffer.from('fake-ramdisk-bytes'));
+    fs.writeFileSync(path.join(preloadDir, 'vendor.img'), Buffer.from('fake-vendor-bytes'));
+
+    const copied = tryCopyPreloadedImages(preloadDir, targetDir);
+    assert.equal(copied.length, 1);
+    assert.equal(fs.existsSync(path.join(targetDir, 'android-15-system.img')), true);
+    assert.equal(fs.existsSync(path.join(targetDir, 'kernel-ranchu')), true);
+    assert.equal(fs.existsSync(path.join(targetDir, 'ramdisk.img')), true);
+    assert.equal(fs.existsSync(path.join(targetDir, 'vendor.img')), true);
+
+    const second = tryCopyPreloadedImages(preloadDir, targetDir);
+    assert.equal(second.length, 0);
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });

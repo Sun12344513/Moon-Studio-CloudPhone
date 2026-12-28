@@ -46,6 +46,49 @@ export class VmManager {
   private restartAttempts = new Map<string, number>();
   private activeNetdevModes = new Map<string, QemuNetdevMode>();
   private activeQmpSockets = new Map<string, string>();
+  private autoProvisionInFlight = false;
+
+  public async ensureDefaultVmReady(): Promise<void> {
+    const enabled = (process.env.AUTO_PROVISION_DEFAULT_VM ?? 'true').trim().toLowerCase();
+    if (enabled === 'false' || enabled === '0' || this.autoProvisionInFlight) return;
+    this.autoProvisionInFlight = true;
+    try {
+      const caps = probeHostCapabilities();
+      if (!caps.externalWorkerConfigured && (!caps.tcgAvailable || caps.androidImagesFound.length === 0)) {
+        return;
+      }
+      let targetVm = store.db.vms.find((v) => v.status === 'running' || v.status === 'starting');
+      if (targetVm) return;
+
+      targetVm = store.db.vms[0];
+      if (!targetVm) {
+        const owner =
+          store.db.users.find((u) => u.role === 'admin') || store.db.users[0];
+        if (!owner) return;
+        targetVm = this.createVm({
+          ownerId: owner.id,
+          ownerUsername: owner.username,
+          name: 'Moon Pixel 01',
+          cpuCores: 2,
+          ramMb: 2048,
+          diskGb: 16,
+          autoRestart: true,
+        });
+        this.appendLog(
+          targetVm.id,
+          'event',
+          'info',
+          `[${targetVm.displayId}] Tự động tạo CloudPhone mặc định khi runtime sẵn sàng.`,
+        );
+      }
+
+      if (targetVm.status === 'stopped' && !this.manualStops.has(targetVm.id)) {
+        await this.startVm(targetVm.id, false);
+      }
+    } finally {
+      this.autoProvisionInFlight = false;
+    }
+  }
 
   public getAdbForwardActive(vmId: string): boolean {
     const mode = this.activeNetdevModes.get(vmId);
@@ -444,6 +487,9 @@ export class VmManager {
       caps.tcgAvailable ? 'info' : 'warn',
       `[${vm.displayId}] QEMU=${caps.tcgAvailable ? 'OK' : 'MISSING'}, TCG(NO KVM)=${caps.tcgAvailable ? 'OK' : 'MISSING'}, KVM(optional)=${caps.kvmAvailable ? 'AVAILABLE' : 'NOT_PRESENT'}, Image=${caps.androidImagesFound.length > 0 ? 'OK' : 'MISSING'}.`,
     );
+    if (plan.mode !== 'unavailable' && plan.reason.includes('SeaBIOS')) {
+      this.appendLog(vm.id, 'qemu', 'warn', `[${vm.displayId}] ${plan.reason}`);
+    }
 
     // Friendly error MS-VM-001 when runtime is unavailable — never blame KVM or mandate Docker!
     if (plan.mode === 'unavailable' || (!plan.binary && plan.mode !== 'external-worker')) {

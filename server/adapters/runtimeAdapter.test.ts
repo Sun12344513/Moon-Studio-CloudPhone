@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   buildQemuLaunchPlan,
+  detectAndroidBootArtifacts,
   findAvailableLocalPort,
   isHostFwdError,
   isNetdevUserError,
@@ -278,5 +279,43 @@ test('findAvailableLocalPort skips an actively occupied 127.0.0.1 TCP port', asy
     assert.notEqual(reservedPicked, picked);
   } finally {
     await new Promise<void>((resolve) => blocker.close(() => resolve()));
+  }
+});
+
+test('detectAndroidBootArtifacts and buildQemuLaunchPlan wire -kernel/-initrd and warn when raw image lacks bootloader', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'moon-boot-'));
+  const imgPath = path.join(tmpDir, 'android-15-system.img');
+  fs.writeFileSync(imgPath, Buffer.alloc(4096, 0));
+
+  try {
+    const rawOnlyArtifacts = detectAndroidBootArtifacts(imgPath);
+    assert.equal(rawOnlyArtifacts.hasBootSector, false);
+    assert.equal(rawOnlyArtifacts.kernelPath, null);
+    const rawPlan = buildQemuLaunchPlan(makeVm(), tmpDir, makeCaps({ androidImagesFound: [imgPath] }));
+    assert.equal(rawPlan.args.includes('-kernel'), false);
+    assert.ok(rawPlan.reason.includes('SeaBIOS'));
+
+    const kernelPath = path.join(tmpDir, 'kernel-ranchu');
+    const ramdiskPath = path.join(tmpDir, 'ramdisk.img');
+    const vendorPath = path.join(tmpDir, 'vendor.img');
+    fs.writeFileSync(kernelPath, Buffer.from('kernel-stub'));
+    fs.writeFileSync(ramdiskPath, Buffer.from('ramdisk-stub'));
+    fs.writeFileSync(vendorPath, Buffer.from('vendor-stub'));
+
+    const withKernel = detectAndroidBootArtifacts(imgPath);
+    assert.equal(withKernel.kernelPath, kernelPath);
+    assert.equal(withKernel.ramdiskPath, ramdiskPath);
+    assert.equal(withKernel.vendorPath, vendorPath);
+
+    const bootPlan = buildQemuLaunchPlan(makeVm(), tmpDir, makeCaps({ androidImagesFound: [imgPath] }));
+    assert.equal(bootPlan.args.includes('-kernel'), true);
+    assert.equal(bootPlan.args.includes(kernelPath), true);
+    assert.equal(bootPlan.args.includes('-initrd'), true);
+    assert.equal(bootPlan.args.includes(ramdiskPath), true);
+    assert.equal(bootPlan.args.includes('-append'), true);
+    assert.equal(bootPlan.args.some((a) => a.includes(vendorPath)), true);
+    assert.equal(bootPlan.reason.includes('SeaBIOS'), false);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
