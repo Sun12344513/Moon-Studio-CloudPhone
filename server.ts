@@ -556,6 +556,140 @@ async function bootstrapServer() {
     }
   });
 
+  app.post('/api/auth/firebase-login', async (req, res) => {
+    try {
+      const { firebaseIdToken } = req.body as { firebaseIdToken?: string };
+      if (typeof firebaseIdToken !== 'string' || !firebaseIdToken.trim()) {
+        res.status(400).json({ error: 'Thiếu mã xác thực Firebase.' });
+        return;
+      }
+
+      const verified = await verifyFirebaseEmailToken(firebaseIdToken);
+      if (!verified.ok) {
+        res.status(verified.code === 'unconfigured' ? 503 : 401).json({ error: verified.error });
+        return;
+      }
+      if (!verified.data.emailVerified) {
+        res.status(403).json({ error: 'Tài khoản Google này chưa được xác thực email.' });
+        return;
+      }
+
+      const email = verified.data.email;
+      const emailCheck = validateGmailEmail(email);
+      if (!emailCheck.valid) {
+        res.status(400).json({ error: emailCheck.error });
+        return;
+      }
+
+      let user = store.db.users.find(
+        (u) => u.firebaseUid === verified.data.uid || u.emailNormalized === email,
+      );
+      let isNew = false;
+
+      if (user) {
+        if (isSuspensionActive(user)) {
+          res.status(403).json({
+            error: 'Tài khoản này đã bị tạm khóa bởi quản trị viên.',
+            suspended: true,
+            suspendedUntil: user.suspendedUntil || null,
+            suspensionReason: user.suspensionReason || null,
+            username: user.username,
+          });
+          return;
+        }
+        user.email = email;
+        user.emailNormalized = email;
+        user.emailVerified = true;
+        user.emailVerifiedAt = user.emailVerifiedAt || new Date().toISOString();
+        user.firebaseUid = verified.data.uid;
+        user.guestExpiresAt = null;
+      } else {
+        isNew = true;
+        const rawPrefix = email
+          .split('@')[0]
+          .replace(/[^a-zA-Z0-9_]/g, '_')
+          .replace(/^_+|_+$/g, '')
+          .slice(0, 14);
+        const baseHandle = rawPrefix.length >= 3 ? rawPrefix : `moon_${rawPrefix || 'usr'}`;
+        let candidate = baseHandle.slice(0, 20);
+        let attempt = 0;
+        while (
+          store.db.users.some((u) => u.usernameNormalized === candidate.toLowerCase()) ||
+          !validateUsername(candidate).valid
+        ) {
+          attempt += 1;
+          const suffix = crypto.randomBytes(2).toString('hex');
+          candidate = `${baseHandle.slice(0, 15)}_${suffix}`;
+          if (attempt > 10) {
+            candidate = `moon_${crypto.randomBytes(4).toString('hex')}`;
+            break;
+          }
+        }
+        const display =
+          baseHandle.replace(/_/g, ' ').trim().slice(0, 20).length >= 3
+            ? baseHandle.replace(/_/g, ' ').trim().slice(0, 20)
+            : 'Moon User';
+        const nowIso = new Date().toISOString();
+        const randomPassword = crypto.randomBytes(32).toString('hex');
+
+        // Never auto-grant admin solely from email — admin is claimed explicitly via admin-claim
+        user = {
+          id: `usr_${crypto.randomUUID().slice(0, 12)}`,
+          email,
+          emailNormalized: email,
+          emailVerified: true,
+          emailVerifiedAt: nowIso,
+          firebaseUid: verified.data.uid,
+          displayName: display,
+          username: candidate,
+          usernameNormalized: candidate.toLowerCase(),
+          avatarUrl: null,
+          passwordHash: hashPassword(randomPassword),
+          role: 'user',
+          suspended: false,
+          suspendedUntil: null,
+          suspensionReason: null,
+          welcomeNotificationSent: true,
+          vmQuota: 3,
+          maxCpuPerVm: 4,
+          maxRamMbPerVm: 4096,
+          createdAt: nowIso,
+          guestExpiresAt: null,
+          notificationPrefs: store.defaultNotificationPrefs(),
+          preferences: store.defaultUserPreferences(),
+          onboarding: store.defaultOnboarding(),
+        };
+        store.db.users.push(user);
+        store.pushNotification(
+          user.id,
+          'account',
+          'Moon Studio — Welcome!',
+          [
+            'Chào mừng bạn đến với Moon Studio CloudPhone!',
+            '',
+            `Tài khoản ${email} đã được tạo và xác thực qua Google (Firebase).`,
+            'Bạn hiện có thể bắt đầu tạo và quản lý CloudPhone Android của mình.',
+            '',
+            '— Moon Studio Team',
+          ].join('\n'),
+          'dashboard',
+          { actionKind: 'none' },
+        );
+      }
+
+      const { token } = createSession(user.id, String(req.headers['user-agent'] || ''));
+      setSessionCookie(req, res, token);
+      store.saveNow();
+      res.status(isNew ? 201 : 200).json({
+        user: store.toPublicUser(user),
+        token,
+        isNew,
+      });
+    } catch (err) {
+      sendSafeError(req, res, err, 'firebase_login', 500, 'Đăng nhập Google thất bại. Vui lòng thử lại.');
+    }
+  });
+
   app.post('/api/auth/logout', (req: AuthedRequest, res) => {
     const token = extractTokenFromRequest(req);
     const resolved = resolveSessionFromToken(token);

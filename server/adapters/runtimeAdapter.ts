@@ -267,9 +267,12 @@ export function buildQemuLaunchPlan(
       args.push('-machine', 'q35');
     }
     args.push(
+      '-no-reboot',
+      '-device', 'virtio-rng-pci',
       '-kernel', artifacts.kernelPath,
       '-initrd', artifacts.ramdiskPath,
-      '-append', 'console=tty0 console=ttyS0 androidboot.hardware=ranchu androidboot.selinux=permissive',
+      // Linux uses the LAST console= as /dev/console — keep tty0 last so VGA shows real boot output while serial also logs to kernel-serial.log
+      '-append', 'console=ttyS0,115200n8 console=tty0 earlyprintk=ttyS0,115200 nokaslr androidboot.hardware=ranchu androidboot.selinux=permissive androidboot.console=ttyS0',
     );
   }
 
@@ -317,9 +320,6 @@ export function buildQemuLaunchPlan(
   if (!artifacts.isIsoOrQcow2 && !artifacts.hasBootSector && (!artifacts.kernelPath || !artifacts.ramdiskPath)) {
     reason +=
       ' Lưu ý: tệp image raw này thiếu bootloader và thiếu kernel-ranchu/ramdisk.img đi kèm — SeaBIOS có thể dừng ở "Booting from Hard Disk...". Hãy dùng image bootable (.iso/.qcow2 Android-x86/BlissOS) hoặc đặt đầy đủ kernel-ranchu + ramdisk.img cùng thư mục image.';
-  } else if (artifacts.kernelPath && path.basename(artifacts.kernelPath).includes('ranchu')) {
-    reason +=
-      ' Lưu ý: Android 15 SDK image (kernel-ranchu) được Google thiết kế cho binary Android Emulator tùy biến (goldfish/ranchu pipes, super partition, SwiftShader GPU). Nếu QEMU thuần dừng sau bước "Booting the kernel", hãy xem kernel-serial.log hoặc dùng image bootable Android-x86/BlissOS (.iso/.qcow2) / VM_WORKER_URL.';
   } else if (artifacts.kernelPath && path.basename(artifacts.kernelPath).includes('ranchu')) {
     reason +=
       ' Lưu ý: Android 15 SDK image (kernel-ranchu) được Google thiết kế cho binary Android Emulator tùy biến (goldfish/ranchu pipes, super partition, SwiftShader GPU). Nếu QEMU thuần dừng sau bước "Booting the kernel", hãy xem kernel-serial.log hoặc dùng image bootable Android-x86/BlissOS (.iso/.qcow2) / VM_WORKER_URL.';

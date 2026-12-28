@@ -332,12 +332,12 @@ export function RuntimeSetupCard({ user, onStatusChange }: RuntimeSetupCardProps
               <p className="text-xs leading-relaxed text-[#4B5563] dark:text-slate-300">
                 {isAdmin
                   ? tr(
-                      'QEMU đã sẵn sàng. Khi triển khai Docker / production, hệ thống tự động tải Android 15 Image và tạo máy mặc định. Bạn cũng có thể nhấn "Tải Android 15 Image" để tải ngay hoặc gắn tệp .img/.qcow2 kèm kernel-ranchu/ramdisk.img vào ./data/images.',
-                      'QEMU is ready. In Docker / production, Android 15 Image auto-downloads and provisions a default VM. You can also click "Download Android 15 Image" now or place an .img/.qcow2 (plus kernel-ranchu/ramdisk.img) into ./data/images.',
+                      'QEMU đã sẵn sàng. Hệ thống sẽ tự động tải Android 15 Image ngay khi mở web (cả Docker và npm), hoặc bạn có thể nhấn "Tải Android 15 Image" để bắt đầu lại ngay.',
+                      'QEMU is ready. Android 15 Image auto-downloads when the web app opens (both Docker and npm), or click "Download Android 15 Image" to start now.',
                     )
                   : tr(
-                      'Máy chủ đã chuẩn bị xong QEMU và sẽ tự động tải Android 15 Image trong production/Docker — Dashboard, tài khoản, Docs và Support vẫn hoạt động đầy đủ.',
-                      'QEMU is ready on this server and Android 15 Image downloads automatically in production/Docker — Dashboard, accounts, Docs, and Support remain fully available.',
+                      'Máy chủ đã chuẩn bị xong QEMU và tự động tải Android 15 Image ngay khi mở web — Dashboard, tài khoản, Docs và Support vẫn hoạt động đầy đủ.',
+                      'QEMU is ready on this server and Android 15 Image downloads automatically on web launch — Dashboard, accounts, Docs, and Support remain fully available.',
                     )}
               </p>
             )}

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   FolderOpen,
   Globe,
@@ -180,17 +181,44 @@ export function VmWorkspace({
       {/* Active Pane */}
       <div key={tab} className="animate-moon-fade">
         {tab === 'stream' && (
-          <VmStreamPane
-            vm={vm}
-            wsConnected={wsConnected}
-            localKeyboardDefault={localKeyboardDefault}
-            localKeyboardGlobalDefault={localKeyboardGlobalDefault}
-            onSendInput={onSendInput}
-            onSendRotation={onSendRotation}
-            onSendSensor={onSendSensor}
-            onCreateSupportForVm={onCreateSupportForVm}
-            lastAckMessage={lastAckMessage}
-          />
+          <div className="space-y-4">
+            {vm.status === 'running' &&
+              vm.runtimeNotice &&
+              /kernel-ranchu|SeaBIOS|Android Emulator/i.test(vm.runtimeNotice) && (
+                <div
+                  data-testid="vm-boot-compat-notice"
+                  className="flex flex-col gap-2.5 rounded-2xl border border-amber-500/25 bg-[#FFFBEB] px-4 py-3 text-xs text-[#92400E] dark:border-amber-400/25 dark:bg-amber-950/35 dark:text-amber-200 sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div className="flex items-start gap-2">
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                    <p className="leading-relaxed">
+                      {tr(
+                        'Lưu ý khởi động: Gói Android 15 SDK (kernel-ranchu) được Google tối ưu riêng cho binary Android Emulator nên trên QEMU thuần có thể dừng lâu ở bước "Booting the kernel". Để lên màn hình Android đầy đủ ngay, hãy dùng image bootable Android-x86 / BlissOS (.iso/.qcow2) hoặc kết nối VM_WORKER_URL.',
+                        'Boot note: Google’s Android 15 SDK image (kernel-ranchu) targets the custom Android Emulator binary and may hang after "Booting the kernel" on stock QEMU. For a full Android screen, attach a bootable Android-x86 / BlissOS (.iso/.qcow2) image or configure VM_WORKER_URL.',
+                      )}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setTab('console')}
+                    className="shrink-0 whitespace-nowrap rounded-full border border-amber-700/25 bg-white px-3.5 py-1.5 text-[11px] font-semibold text-[#92400E] hover:bg-amber-50 dark:border-amber-300/30 dark:bg-amber-900/40 dark:text-amber-100"
+                  >
+                    {tr('Xem log khởi động', 'View boot logs')}
+                  </button>
+                </div>
+              )}
+            <VmStreamPane
+              vm={vm}
+              wsConnected={wsConnected}
+              localKeyboardDefault={localKeyboardDefault}
+              localKeyboardGlobalDefault={localKeyboardGlobalDefault}
+              onSendInput={onSendInput}
+              onSendRotation={onSendRotation}
+              onSendSensor={onSendSensor}
+              onCreateSupportForVm={onCreateSupportForVm}
+              lastAckMessage={lastAckMessage}
+            />
+          </div>
         )}
         {tab === 'files' && <VmFilesPane vm={vm} onVmUpdated={onVmUpdated} />}
         {tab === 'network' && (

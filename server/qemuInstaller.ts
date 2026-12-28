@@ -26,8 +26,8 @@ export function shouldAutoDownloadAndroidImage(env: NodeJS.ProcessEnv = process.
   const val = env.AUTO_DOWNLOAD_ANDROID_IMAGE?.trim().toLowerCase();
   if (val === 'true' || val === '1') return true;
   if (val === 'false' || val === '0') return false;
-  // Zero-config ON in production (Docker / npm start / VPS); avoid auto-filling small tmpfs dev sandboxes
-  return env.NODE_ENV === 'production';
+  // Auto-download by default in Docker, production, and npm web launch unless explicitly disabled
+  return true;
 }
 
 const COMPANION_BOOT_FILES = [
@@ -458,6 +458,7 @@ export function sanitizeSetupStateForRole(state: QemuSetupState, isAdmin: boolea
 
 class QemuInstaller {
   private autoAttemptedThisBoot = false;
+  private autoDownloadAttemptedOnVisit = false;
   private readyNotifiedThisBoot = false;
   private setupPromise: Promise<void> | null = null;
   private onRuntimeReadyCallback: (() => void | Promise<void>) | null = null;
@@ -699,10 +700,23 @@ class QemuInstaller {
       return inspected;
     }
     if (this.autoAttemptedThisBoot) {
+      if (
+        trigger === 'user_visit' &&
+        !this.autoDownloadAttemptedOnVisit &&
+        inspected.phase === 'Waiting for Android Image' &&
+        shouldAutoDownloadAndroidImage()
+      ) {
+        this.autoDownloadAttemptedOnVisit = true;
+        this.pushLog('info', 'Tự động tải Android 15 Image khi người dùng mở giao diện web (chế độ npm).');
+        return this.startSetup({ downloadOfficialImage: true });
+      }
       return inspected;
     }
     this.autoAttemptedThisBoot = true;
     this.state.autoAttempted = true;
+    if (trigger === 'user_visit') {
+      this.autoDownloadAttemptedOnVisit = true;
+    }
     this.pushLog('info', `Tự động khởi tạo kiểm tra runtime (nguồn: ${trigger}).`);
     return this.startSetup({
       downloadOfficialImage: shouldAutoDownloadAndroidImage(),

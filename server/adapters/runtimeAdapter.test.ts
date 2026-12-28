@@ -318,7 +318,10 @@ test('detectAndroidBootArtifacts and buildQemuLaunchPlan wire -kernel/-initrd an
     assert.equal(bootPlan.args.includes('-initrd'), true);
     assert.equal(bootPlan.args.includes(ramdiskPath), true);
     assert.equal(bootPlan.args.includes('-append'), true);
-    assert.equal(bootPlan.args.some((a) => a.includes('console=tty0 console=ttyS0')), true);
+    assert.equal(bootPlan.args.includes('-no-reboot'), true);
+    assert.equal(bootPlan.args.includes('virtio-rng-pci'), true);
+    assert.equal(bootPlan.args.some((a) => a.includes('console=ttyS0,115200n8 console=tty0')), true);
+    assert.equal(bootPlan.args.some((a) => a.includes('nokaslr')), true);
     assert.equal(bootPlan.args.includes('-vga'), true);
     assert.equal(bootPlan.args.includes('virtio'), true);
     assert.equal(bootPlan.args.includes('-serial'), true);

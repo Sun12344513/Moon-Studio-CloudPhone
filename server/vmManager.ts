@@ -46,6 +46,7 @@ export class VmManager {
   private restartAttempts = new Map<string, number>();
   private activeNetdevModes = new Map<string, QemuNetdevMode>();
   private activeQmpSockets = new Map<string, string>();
+  private serialTailTimers = new Map<string, NodeJS.Timeout>();
   private autoProvisionInFlight = false;
   private static readonly PENDING_ADMIN_OWNER_ID = '__pending_admin__';
 
@@ -946,6 +947,7 @@ export class VmManager {
           this.processes.delete(vm.id);
         }
         this.activeNetdevModes.delete(vm.id);
+        this.clearSerialLogTail(vm.id);
         this.cleanupQmpSocket(vm.id, qmpSocketPath);
         screenStreamService.clearVm(vm.id);
         this.appendLog(
@@ -978,6 +980,7 @@ export class VmManager {
         'info',
         `[${vm.displayId}] Đã khởi động (${activePlan.mode}, netdev=${activeNetdevMode}, PID=${vm.pid}).`,
       );
+      this.attachSerialLogTail(vm.id, path.join(vmRoot, 'kernel-serial.log'));
       if (caps.adbAvailable && activeNetdevMode === 'user-hostfwd' && vm.adbPort) {
         this.attachAdbLogcat(vm.id, vm.adbPort);
       }
@@ -1054,6 +1057,62 @@ export class VmManager {
     }
   }
 
+  private clearSerialLogTail(vmId: string): void {
+    const timer = this.serialTailTimers.get(vmId);
+    if (timer) {
+      clearInterval(timer);
+      this.serialTailTimers.delete(vmId);
+    }
+  }
+
+  private attachSerialLogTail(vmId: string, serialLogPath: string): void {
+    this.clearSerialLogTail(vmId);
+    let offset = 0;
+    try {
+      if (fs.existsSync(serialLogPath)) {
+        offset = fs.statSync(serialLogPath).size;
+      }
+    } catch {
+      offset = 0;
+    }
+    const timer = setInterval(() => {
+      if (!this.processes.has(vmId)) {
+        this.clearSerialLogTail(vmId);
+        return;
+      }
+      try {
+        if (!fs.existsSync(serialLogPath)) return;
+        const size = fs.statSync(serialLogPath).size;
+        if (size <= offset) return;
+        const chunkLen = Math.min(size - offset, 64 * 1024);
+        const buf = Buffer.alloc(chunkLen);
+        const fd = fs.openSync(serialLogPath, 'r');
+        let bytesRead = 0;
+        try {
+          bytesRead = fs.readSync(fd, buf, 0, chunkLen, offset);
+        } finally {
+          fs.closeSync(fd);
+        }
+        offset += bytesRead;
+        const text = buf.subarray(0, bytesRead).toString('utf8');
+        for (const raw of text.split(/\r?\n/)) {
+          const line = raw.trim();
+          if (!line) continue;
+          const level: LogLevel = /kernel panic|oops|fatal|unable to mount|not syncing|error:/i.test(line)
+            ? 'error'
+            : /warning|warn:|timeout|failed/i.test(line)
+              ? 'warn'
+              : 'info';
+          this.appendLog(vmId, 'boot', level, line.slice(0, 400));
+        }
+      } catch {
+        // Ignore transient read errors
+      }
+    }, 2000);
+    timer.unref();
+    this.serialTailTimers.set(vmId, timer);
+  }
+
   public stopVm(vmId: string): VmInstance {
     const vm = store.db.vms.find((v) => v.id === vmId);
     if (!vm) throw new Error('Không tìm thấy máy ảo.');
@@ -1089,6 +1148,7 @@ export class VmManager {
       this.processes.delete(vmId);
     }
 
+    this.clearSerialLogTail(vmId);
     vm.status = 'stopped';
     vm.pid = null;
     vm.startedAt = null;

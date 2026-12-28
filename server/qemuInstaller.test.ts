@@ -261,10 +261,11 @@ test('verifySha1IfProvided validates exact SHA-1 checksums and rejects mismatche
   }
 });
 
-test('shouldAutoDownloadAndroidImage defaults on in production, off in dev tmpfs, and respects explicit overrides', () => {
+test('shouldAutoDownloadAndroidImage defaults on in production and npm/dev, and respects explicit overrides', () => {
   assert.equal(shouldAutoDownloadAndroidImage({ NODE_ENV: 'production' }), true);
-  assert.equal(shouldAutoDownloadAndroidImage({ NODE_ENV: 'development' }), false);
+  assert.equal(shouldAutoDownloadAndroidImage({ NODE_ENV: 'development' }), true);
   assert.equal(shouldAutoDownloadAndroidImage({ NODE_ENV: 'development', AUTO_DOWNLOAD_ANDROID_IMAGE: 'true' }), true);
+  assert.equal(shouldAutoDownloadAndroidImage({ NODE_ENV: 'development', AUTO_DOWNLOAD_ANDROID_IMAGE: 'false' }), false);
   assert.equal(shouldAutoDownloadAndroidImage({ NODE_ENV: 'production', AUTO_DOWNLOAD_ANDROID_IMAGE: 'false' }), false);
   assert.equal(shouldAutoDownloadAndroidImage({ NODE_ENV: 'production', AUTO_DOWNLOAD_ANDROID_IMAGE: '0' }), false);
 });

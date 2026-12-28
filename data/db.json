@@ -1058,6 +1058,51 @@
   "tickets": [],
   "notifications": [
     {
+      "id": "ntf_ac2ff2d2-441",
+      "userId": "usr_test_pin",
+      "category": "vm",
+      "title": "CloudPhone Created Successfully!",
+      "message": "CloudPhone của bạn đã được tạo thành công!\n\nMachine: Pinned Log Phone\nMachine ID: #MS-HJAQSL\nCPU: 2 Cores\nRAM: 2048 MB\n\nCloudPhone của bạn đã sẵn sàng để khởi động.",
+      "vmId": "ms-vm-4d9ad77b",
+      "vmDisplayId": "#MS-HJAQSL",
+      "actionKind": "open_vm",
+      "actionLabel": "Mở máy ngay",
+      "proxyWarning": null,
+      "read": false,
+      "createdAt": "2026-12-28T16:12:51.393Z",
+      "linkView": "vm"
+    },
+    {
+      "id": "ntf_e8e319dc-988",
+      "userId": "usr_test_log_b",
+      "category": "vm",
+      "title": "CloudPhone Created Successfully!",
+      "message": "CloudPhone của bạn đã được tạo thành công!\n\nMachine: Iso Phone B\nMachine ID: #MS-VNUVBK\nCPU: 2 Cores\nRAM: 2048 MB\n\nCloudPhone của bạn đã sẵn sàng để khởi động.",
+      "vmId": "ms-vm-cc146e97",
+      "vmDisplayId": "#MS-VNUVBK",
+      "actionKind": "open_vm",
+      "actionLabel": "Mở máy ngay",
+      "proxyWarning": null,
+      "read": false,
+      "createdAt": "2026-12-28T16:12:50.980Z",
+      "linkView": "vm"
+    },
+    {
+      "id": "ntf_7d6fc775-539",
+      "userId": "usr_test_log_a",
+      "category": "vm",
+      "title": "CloudPhone Created Successfully!",
+      "message": "CloudPhone của bạn đã được tạo thành công!\n\nMachine: Iso Phone A\nMachine ID: #MS-BHFAPH\nCPU: 2 Cores\nRAM: 2048 MB\n\nCloudPhone của bạn đã sẵn sàng để khởi động.",
+      "vmId": "ms-vm-4f323c0b",
+      "vmDisplayId": "#MS-BHFAPH",
+      "actionKind": "open_vm",
+      "actionLabel": "Mở máy ngay",
+      "proxyWarning": null,
+      "read": false,
+      "createdAt": "2026-12-28T16:12:50.542Z",
+      "linkView": "vm"
+    },
+    {
       "id": "ntf_b115354f-cd4",
       "userId": "usr_test_pin",
       "category": "vm",
@@ -2119,5 +2164,5 @@
     ]
   },
   "ticketCounter": 1000,
-  "vmCounter": 15
+  "vmCounter": 18
 }

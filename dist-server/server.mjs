@@ -2602,12 +2602,16 @@ function buildQemuLaunchPlan(vm, vmRootDir, caps, options) {
       args.push("-machine", "q35");
     }
     args.push(
+      "-no-reboot",
+      "-device",
+      "virtio-rng-pci",
       "-kernel",
       artifacts.kernelPath,
       "-initrd",
       artifacts.ramdiskPath,
+      // Linux uses the LAST console= as /dev/console — keep tty0 last so VGA shows real boot output while serial also logs to kernel-serial.log
       "-append",
-      "console=tty0 console=ttyS0 androidboot.hardware=ranchu androidboot.selinux=permissive"
+      "console=ttyS0,115200n8 console=tty0 earlyprintk=ttyS0,115200 nokaslr androidboot.hardware=ranchu androidboot.selinux=permissive androidboot.console=ttyS0"
     );
   }
   if (options?.serialLogPath) {
@@ -2652,8 +2656,6 @@ function buildQemuLaunchPlan(vm, vmRootDir, caps, options) {
     reason += ' L\u01B0u \xFD: t\u1EC7p image raw n\xE0y thi\u1EBFu bootloader v\xE0 thi\u1EBFu kernel-ranchu/ramdisk.img \u0111i k\xE8m \u2014 SeaBIOS c\xF3 th\u1EC3 d\u1EEBng \u1EDF "Booting from Hard Disk...". H\xE3y d\xF9ng image bootable (.iso/.qcow2 Android-x86/BlissOS) ho\u1EB7c \u0111\u1EB7t \u0111\u1EA7y \u0111\u1EE7 kernel-ranchu + ramdisk.img c\xF9ng th\u01B0 m\u1EE5c image.';
   } else if (artifacts.kernelPath && path6.basename(artifacts.kernelPath).includes("ranchu")) {
     reason += ' L\u01B0u \xFD: Android 15 SDK image (kernel-ranchu) \u0111\u01B0\u1EE3c Google thi\u1EBFt k\u1EBF cho binary Android Emulator t\xF9y bi\u1EBFn (goldfish/ranchu pipes, super partition, SwiftShader GPU). N\u1EBFu QEMU thu\u1EA7n d\u1EEBng sau b\u01B0\u1EDBc "Booting the kernel", h\xE3y xem kernel-serial.log ho\u1EB7c d\xF9ng image bootable Android-x86/BlissOS (.iso/.qcow2) / VM_WORKER_URL.';
-  } else if (artifacts.kernelPath && path6.basename(artifacts.kernelPath).includes("ranchu")) {
-    reason += ' L\u01B0u \xFD: Android 15 SDK image (kernel-ranchu) \u0111\u01B0\u1EE3c Google thi\u1EBFt k\u1EBF cho binary Android Emulator t\xF9y bi\u1EBFn (goldfish/ranchu pipes, super partition, SwiftShader GPU). N\u1EBFu QEMU thu\u1EA7n d\u1EEBng sau b\u01B0\u1EDBc "Booting the kernel", h\xE3y xem kernel-serial.log ho\u1EB7c d\xF9ng image bootable Android-x86/BlissOS (.iso/.qcow2) / VM_WORKER_URL.';
   }
   return {
     mode,
@@ -2681,6 +2683,7 @@ var VmManager = class _VmManager {
     this.restartAttempts = /* @__PURE__ */ new Map();
     this.activeNetdevModes = /* @__PURE__ */ new Map();
     this.activeQmpSockets = /* @__PURE__ */ new Map();
+    this.serialTailTimers = /* @__PURE__ */ new Map();
     this.autoProvisionInFlight = false;
   }
   static {
@@ -3476,6 +3479,7 @@ CloudPhone c\u1EE7a b\u1EA1n \u0111\xE3 s\u1EB5n s\xE0ng \u0111\u1EC3 kh\u1EDFi 
           this.processes.delete(vm.id);
         }
         this.activeNetdevModes.delete(vm.id);
+        this.clearSerialLogTail(vm.id);
         this.cleanupQmpSocket(vm.id, qmpSocketPath);
         screenStreamService.clearVm(vm.id);
         this.appendLog(
@@ -3507,6 +3511,7 @@ CloudPhone c\u1EE7a b\u1EA1n \u0111\xE3 s\u1EB5n s\xE0ng \u0111\u1EC3 kh\u1EDFi 
         "info",
         `[${vm.displayId}] \u0110\xE3 kh\u1EDFi \u0111\u1ED9ng (${activePlan.mode}, netdev=${activeNetdevMode}, PID=${vm.pid}).`
       );
+      this.attachSerialLogTail(vm.id, path7.join(vmRoot, "kernel-serial.log"));
       if (caps.adbAvailable && activeNetdevMode === "user-hostfwd" && vm.adbPort) {
         this.attachAdbLogcat(vm.id, vm.adbPort);
       }
@@ -3575,6 +3580,55 @@ CloudPhone c\u1EE7a b\u1EA1n \u0111\xE3 s\u1EB5n s\xE0ng \u0111\u1EC3 kh\u1EDFi 
       this.appendLog(vmId, "logcat", "warn", "Kh\xF4ng th\u1EC3 k\u1EBFt n\u1ED1i adb logcat.");
     }
   }
+  clearSerialLogTail(vmId) {
+    const timer = this.serialTailTimers.get(vmId);
+    if (timer) {
+      clearInterval(timer);
+      this.serialTailTimers.delete(vmId);
+    }
+  }
+  attachSerialLogTail(vmId, serialLogPath) {
+    this.clearSerialLogTail(vmId);
+    let offset = 0;
+    try {
+      if (fs8.existsSync(serialLogPath)) {
+        offset = fs8.statSync(serialLogPath).size;
+      }
+    } catch {
+      offset = 0;
+    }
+    const timer = setInterval(() => {
+      if (!this.processes.has(vmId)) {
+        this.clearSerialLogTail(vmId);
+        return;
+      }
+      try {
+        if (!fs8.existsSync(serialLogPath)) return;
+        const size = fs8.statSync(serialLogPath).size;
+        if (size <= offset) return;
+        const chunkLen = Math.min(size - offset, 64 * 1024);
+        const buf = Buffer.alloc(chunkLen);
+        const fd = fs8.openSync(serialLogPath, "r");
+        let bytesRead = 0;
+        try {
+          bytesRead = fs8.readSync(fd, buf, 0, chunkLen, offset);
+        } finally {
+          fs8.closeSync(fd);
+        }
+        offset += bytesRead;
+        const text = buf.subarray(0, bytesRead).toString("utf8");
+        for (const raw of text.split(/\r?\n/)) {
+          const line = raw.trim();
+          if (!line) continue;
+          const level = /kernel panic|oops|fatal|unable to mount|not syncing|error:/i.test(line) ? "error" : /warning|warn:|timeout|failed/i.test(line) ? "warn" : "info";
+          this.appendLog(vmId, "boot", level, line.slice(0, 400));
+        }
+      } catch {
+      }
+    }, 2e3);
+    timer.unref();
+    this.serialTailTimers.set(vmId, timer);
+  }
   stopVm(vmId) {
     const vm = store.db.vms.find((v) => v.id === vmId);
     if (!vm) throw new Error("Kh\xF4ng t\xECm th\u1EA5y m\xE1y \u1EA3o.");
@@ -3604,6 +3658,7 @@ CloudPhone c\u1EE7a b\u1EA1n \u0111\xE3 s\u1EB5n s\xE0ng \u0111\u1EC3 kh\u1EDFi 
       }
       this.processes.delete(vmId);
     }
+    this.clearSerialLogTail(vmId);
     vm.status = "stopped";
     vm.pid = null;
     vm.startedAt = null;
@@ -4874,7 +4929,7 @@ function shouldAutoDownloadAndroidImage(env = process.env) {
   const val = env.AUTO_DOWNLOAD_ANDROID_IMAGE?.trim().toLowerCase();
   if (val === "true" || val === "1") return true;
   if (val === "false" || val === "0") return false;
-  return env.NODE_ENV === "production";
+  return true;
 }
 var COMPANION_BOOT_FILES = [
   "kernel-ranchu",
@@ -5208,6 +5263,7 @@ function sanitizeSetupStateForRole(state, isAdmin) {
 var QemuInstaller = class {
   constructor() {
     this.autoAttemptedThisBoot = false;
+    this.autoDownloadAttemptedOnVisit = false;
     this.readyNotifiedThisBoot = false;
     this.setupPromise = null;
     this.onRuntimeReadyCallback = null;
@@ -5411,10 +5467,18 @@ var QemuInstaller = class {
       return inspected;
     }
     if (this.autoAttemptedThisBoot) {
+      if (trigger === "user_visit" && !this.autoDownloadAttemptedOnVisit && inspected.phase === "Waiting for Android Image" && shouldAutoDownloadAndroidImage()) {
+        this.autoDownloadAttemptedOnVisit = true;
+        this.pushLog("info", "T\u1EF1 \u0111\u1ED9ng t\u1EA3i Android 15 Image khi ng\u01B0\u1EDDi d\xF9ng m\u1EDF giao di\u1EC7n web (ch\u1EBF \u0111\u1ED9 npm).");
+        return this.startSetup({ downloadOfficialImage: true });
+      }
       return inspected;
     }
     this.autoAttemptedThisBoot = true;
     this.state.autoAttempted = true;
+    if (trigger === "user_visit") {
+      this.autoDownloadAttemptedOnVisit = true;
+    }
     this.pushLog("info", `T\u1EF1 \u0111\u1ED9ng kh\u1EDFi t\u1EA1o ki\u1EC3m tra runtime (ngu\u1ED3n: ${trigger}).`);
     return this.startSetup({
       downloadOfficialImage: shouldAutoDownloadAndroidImage()
@@ -6603,6 +6667,122 @@ async function bootstrapServer() {
       });
     } catch (err) {
       sendSafeError(req, res, err, "login", 500, "\u0110\u0103ng nh\u1EADp th\u1EA5t b\u1EA1i. Vui l\xF2ng th\u1EED l\u1EA1i.");
+    }
+  });
+  app.post("/api/auth/firebase-login", async (req, res) => {
+    try {
+      const { firebaseIdToken } = req.body;
+      if (typeof firebaseIdToken !== "string" || !firebaseIdToken.trim()) {
+        res.status(400).json({ error: "Thi\u1EBFu m\xE3 x\xE1c th\u1EF1c Firebase." });
+        return;
+      }
+      const verified = await verifyFirebaseEmailToken(firebaseIdToken);
+      if (!verified.ok) {
+        res.status(verified.code === "unconfigured" ? 503 : 401).json({ error: verified.error });
+        return;
+      }
+      if (!verified.data.emailVerified) {
+        res.status(403).json({ error: "T\xE0i kho\u1EA3n Google n\xE0y ch\u01B0a \u0111\u01B0\u1EE3c x\xE1c th\u1EF1c email." });
+        return;
+      }
+      const email = verified.data.email;
+      const emailCheck = validateGmailEmail(email);
+      if (!emailCheck.valid) {
+        res.status(400).json({ error: emailCheck.error });
+        return;
+      }
+      let user = store.db.users.find(
+        (u) => u.firebaseUid === verified.data.uid || u.emailNormalized === email
+      );
+      let isNew = false;
+      if (user) {
+        if (isSuspensionActive(user)) {
+          res.status(403).json({
+            error: "T\xE0i kho\u1EA3n n\xE0y \u0111\xE3 b\u1ECB t\u1EA1m kh\xF3a b\u1EDFi qu\u1EA3n tr\u1ECB vi\xEAn.",
+            suspended: true,
+            suspendedUntil: user.suspendedUntil || null,
+            suspensionReason: user.suspensionReason || null,
+            username: user.username
+          });
+          return;
+        }
+        user.email = email;
+        user.emailNormalized = email;
+        user.emailVerified = true;
+        user.emailVerifiedAt = user.emailVerifiedAt || (/* @__PURE__ */ new Date()).toISOString();
+        user.firebaseUid = verified.data.uid;
+        user.guestExpiresAt = null;
+      } else {
+        isNew = true;
+        const rawPrefix = email.split("@")[0].replace(/[^a-zA-Z0-9_]/g, "_").replace(/^_+|_+$/g, "").slice(0, 14);
+        const baseHandle = rawPrefix.length >= 3 ? rawPrefix : `moon_${rawPrefix || "usr"}`;
+        let candidate = baseHandle.slice(0, 20);
+        let attempt = 0;
+        while (store.db.users.some((u) => u.usernameNormalized === candidate.toLowerCase()) || !validateUsername(candidate).valid) {
+          attempt += 1;
+          const suffix = crypto7.randomBytes(2).toString("hex");
+          candidate = `${baseHandle.slice(0, 15)}_${suffix}`;
+          if (attempt > 10) {
+            candidate = `moon_${crypto7.randomBytes(4).toString("hex")}`;
+            break;
+          }
+        }
+        const display = baseHandle.replace(/_/g, " ").trim().slice(0, 20).length >= 3 ? baseHandle.replace(/_/g, " ").trim().slice(0, 20) : "Moon User";
+        const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+        const randomPassword = crypto7.randomBytes(32).toString("hex");
+        user = {
+          id: `usr_${crypto7.randomUUID().slice(0, 12)}`,
+          email,
+          emailNormalized: email,
+          emailVerified: true,
+          emailVerifiedAt: nowIso,
+          firebaseUid: verified.data.uid,
+          displayName: display,
+          username: candidate,
+          usernameNormalized: candidate.toLowerCase(),
+          avatarUrl: null,
+          passwordHash: hashPassword(randomPassword),
+          role: "user",
+          suspended: false,
+          suspendedUntil: null,
+          suspensionReason: null,
+          welcomeNotificationSent: true,
+          vmQuota: 3,
+          maxCpuPerVm: 4,
+          maxRamMbPerVm: 4096,
+          createdAt: nowIso,
+          guestExpiresAt: null,
+          notificationPrefs: store.defaultNotificationPrefs(),
+          preferences: store.defaultUserPreferences(),
+          onboarding: store.defaultOnboarding()
+        };
+        store.db.users.push(user);
+        store.pushNotification(
+          user.id,
+          "account",
+          "Moon Studio \u2014 Welcome!",
+          [
+            "Ch\xE0o m\u1EEBng b\u1EA1n \u0111\u1EBFn v\u1EDBi Moon Studio CloudPhone!",
+            "",
+            `T\xE0i kho\u1EA3n ${email} \u0111\xE3 \u0111\u01B0\u1EE3c t\u1EA1o v\xE0 x\xE1c th\u1EF1c qua Google (Firebase).`,
+            "B\u1EA1n hi\u1EC7n c\xF3 th\u1EC3 b\u1EAFt \u0111\u1EA7u t\u1EA1o v\xE0 qu\u1EA3n l\xFD CloudPhone Android c\u1EE7a m\xECnh.",
+            "",
+            "\u2014 Moon Studio Team"
+          ].join("\n"),
+          "dashboard",
+          { actionKind: "none" }
+        );
+      }
+      const { token } = createSession(user.id, String(req.headers["user-agent"] || ""));
+      setSessionCookie(req, res, token);
+      store.saveNow();
+      res.status(isNew ? 201 : 200).json({
+        user: store.toPublicUser(user),
+        token,
+        isNew
+      });
+    } catch (err) {
+      sendSafeError(req, res, err, "firebase_login", 500, "\u0110\u0103ng nh\u1EADp Google th\u1EA5t b\u1EA1i. Vui l\xF2ng th\u1EED l\u1EA1i.");
     }
   });
   app.post("/api/auth/logout", (req, res) => {
