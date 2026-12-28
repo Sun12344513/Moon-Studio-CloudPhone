@@ -67,6 +67,7 @@ COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/dist-server ./dist-server
 COPY --from=builder /app/public ./public
 COPY --from=builder /app/scripts ./scripts
+COPY --from=builder /app/firebase-applet-config.json ./firebase-applet-config.json
 
 # Ensure helper scripts are executable and persistent directories exist without touching mounted host data
 RUN chmod +x /app/scripts/*.sh \
@@ -80,9 +81,10 @@ RUN if [ "$PRELOAD_ANDROID_IMAGE" = "1" ]; then \
       ARCH="$(uname -m)"; \
       ABI="x86_64"; \
       if [ "$ARCH" = "aarch64" ] || [ "$ARCH" = "arm64" ]; then ABI="arm64-v8a"; fi; \
-      MANIFEST="$(curl -fsSL https://dl.google.com/android/repository/sys-img/android/sys-img2-3.xml)"; \
+      curl -fsSL --retry 3 -o /tmp/sys-img2-3.xml https://dl.google.com/android/repository/sys-img/android/sys-img2-3.xml; \
       META="$(ABI="$ABI" node -e ' \
-        const xml = process.argv[1]; \
+        const fs = require("node:fs"); \
+        const xml = fs.readFileSync("/tmp/sys-img2-3.xml", "utf8"); \
         const abi = process.env.ABI; \
         const re = new RegExp(`<remotePackage\\s+path="system-images;android-35;default;${abi}"[^>]*>([\\s\\S]*?)<\\/remotePackage>`, "i"); \
         const m = re.exec(xml); \
@@ -91,7 +93,8 @@ RUN if [ "$PRELOAD_ANDROID_IMAGE" = "1" ]; then \
         const s = /<checksum\s+type="sha1">([a-f0-9]{40})<\/checksum>/i.exec(m[1]); \
         if (!u || !s || !/^[a-zA-Z0-9._-]+\.zip$/.test(u[1].trim())) process.exit(1); \
         console.log(`${u[1].trim()} ${s[1].toLowerCase()}`); \
-      ' "$MANIFEST")"; \
+      ')"; \
+      rm -f /tmp/sys-img2-3.xml; \
       FILE="$(echo "$META" | awk '{print $1}')"; \
       SHA1="$(echo "$META" | awk '{print $2}')"; \
       curl -fsSL --retry 3 -o /tmp/android-35.zip "https://dl.google.com/android/repository/sys-img/android/${FILE}"; \
@@ -100,6 +103,10 @@ RUN if [ "$PRELOAD_ANDROID_IMAGE" = "1" ]; then \
       unzip -qo /tmp/android-35.zip -d /tmp/android-35-extract; \
       rm -f /tmp/android-35.zip; \
       SRC="/tmp/android-35-extract/${ABI}"; \
+      if [ ! -f "${SRC}/system.img" ]; then \
+        FOUND_IMG="$(find /tmp/android-35-extract -maxdepth 3 -name system.img | head -n 1 || true)"; \
+        if [ -n "$FOUND_IMG" ]; then SRC="$(dirname "$FOUND_IMG")"; fi; \
+      fi; \
       if [ -f "${SRC}/system.img" ]; then mv "${SRC}/system.img" /opt/moon-android-images/android-15-system.img; fi; \
       for f in kernel-ranchu kernel-ranchu-64 kernel ramdisk.img initrd.img vendor.img encryptionkey.img; do \
         if [ -f "${SRC}/${f}" ]; then mv "${SRC}/${f}" "/opt/moon-android-images/${f}"; fi; \
