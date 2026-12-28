@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   Bell,
   BookOpen,
   Camera,
+  CheckCircle2,
   FileText,
   Globe,
   Keyboard,
@@ -11,6 +13,7 @@ import {
   Monitor,
   Moon,
   RefreshCw,
+  ShieldCheck,
   Sun,
   Trash2,
 } from 'lucide-react';
@@ -24,6 +27,7 @@ import type {
 import { apiRequest } from '../lib/api';
 import { useLanguage } from '../lib/i18n';
 import { applyThemePreference, saveLanguagePreference } from '../lib/preferences';
+import { EmailVerificationPanel, type VerifiedEmailPayload } from './EmailVerificationPanel';
 
 type SettingsTab = 'general' | 'permissions' | 'devices' | 'security' | 'privacy' | 'about';
 
@@ -83,6 +87,7 @@ export function SettingsView({
   const [username, setUsername] = useState(user.username);
   const [avatarUrl, setAvatarUrl] = useState(user.avatarUrl || '');
   const [linkEmail, setLinkEmail] = useState('');
+  const [showChangeGmail, setShowChangeGmail] = useState(false);
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -335,29 +340,43 @@ export function SettingsView({
     }
   };
 
-  const handleLinkGmail = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleLinkVerifiedGmail = async (payload: VerifiedEmailPayload) => {
     setFeedback(null);
-    try {
-      const res = await apiRequest<{ user: PublicUser }>('/api/account/link-gmail', {
-        method: 'POST',
-        body: JSON.stringify({ email: linkEmail }),
-      });
-      onUserUpdated(res.user);
-      setLinkEmail('');
-      setFeedback({
-        kind: 'ok',
-        text: tr(
-          'Đã liên kết Gmail thành công. Tài khoản không còn thuộc diện tự động xóa sau 30 ngày.',
-          'Gmail linked successfully. This account is no longer subject to 30-day guest expiry.',
-        ),
-      });
-    } catch (err) {
-      setFeedback({
-        kind: 'err',
-        text: err instanceof Error ? err.message : tr('Liên kết thất bại.', 'Linking failed.'),
-      });
-    }
+    const res = await apiRequest<{ user: PublicUser }>('/api/account/link-gmail', {
+      method: 'POST',
+      body: JSON.stringify({
+        email: payload.email,
+        firebaseIdToken: payload.idToken,
+      }),
+    });
+    onUserUpdated(res.user);
+    setLinkEmail('');
+    setShowChangeGmail(false);
+    setFeedback({
+      kind: 'ok',
+      text: tr(
+        `Đã xác thực và liên kết ${payload.email} thành công. Hạn tự động xóa 30 ngày đã được gỡ bỏ.`,
+        `Verified and linked ${payload.email}. The 30-day expiry timer has been removed.`,
+      ),
+    });
+  };
+
+  const handleReverifyCurrentEmail = async (payload: VerifiedEmailPayload) => {
+    setFeedback(null);
+    const res = await apiRequest<{ user: PublicUser }>('/api/account/verify-email', {
+      method: 'POST',
+      body: JSON.stringify({
+        firebaseIdToken: payload.idToken,
+      }),
+    });
+    onUserUpdated(res.user);
+    setFeedback({
+      kind: 'ok',
+      text: tr(
+        `Đã xác thực email ${payload.email} qua Firebase thành công. Tài khoản của bạn được bảo vệ vĩnh viễn.`,
+        `Email ${payload.email} verified via Firebase. The 30-day expiry timer has been removed.`,
+      ),
+    });
   };
 
   const handleRevokeSessions = async () => {
@@ -848,38 +867,139 @@ export function SettingsView({
           </form>
 
           <div className="space-y-6">
-            <div className="moon-card space-y-4 rounded-[24px] p-6">
-              <h2 className="font-display text-lg font-semibold text-[#111827] dark:text-white">
-                Security → Link Gmail
-              </h2>
-              <p className="text-xs text-[#4B5563] dark:text-slate-300">
-                {tr('Trạng thái:', 'Status:')}{' '}
-                <strong className="text-[#111827] dark:text-white">
-                  {user.email
-                    ? `${user.email} (${
-                        user.emailVerified
-                          ? tr('Đã xác minh', 'Verified')
-                          : tr('Chưa xác minh', 'Not verified')
-                      })`
-                    : tr('Tài khoản khách (chưa liên kết Gmail)', 'Guest account (no Gmail linked)')}
+            <div className="moon-card space-y-4 rounded-[24px] p-6" data-testid="settings-email-card">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <h2 className="font-display text-lg font-semibold text-[#111827] dark:text-white">
+                    {tr('Xác thực & Liên kết Gmail', 'Email Verification & Linking')}
+                  </h2>
+                  <p className="mt-0.5 text-xs text-[#6B7280] dark:text-slate-400">
+                    {tr(
+                      'Mọi thao tác liên kết Gmail đều bắt buộc xác thực qua Firebase.',
+                      'Linking a Gmail address strictly requires Firebase verification.',
+                    )}
+                  </p>
+                </div>
+                {user.emailVerified ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-3 py-1 text-[11px] font-semibold text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300">
+                    <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    {tr('Đã xác thực', 'Verified')}
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-3 py-1 text-[11px] font-semibold text-amber-900 dark:bg-amber-950/50 dark:text-amber-300">
+                    <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
+                    {user.role === 'admin'
+                      ? tr('Chưa xác thực', 'Unverified')
+                      : tr(
+                          `Còn ${user.guestDaysRemaining ?? 30} ngày`,
+                          `${user.guestDaysRemaining ?? 30} days left`,
+                        )}
+                  </span>
+                )}
+              </div>
+
+              <div className="rounded-xl bg-[#F5F5F7] px-3.5 py-2.5 text-xs text-[#374151] dark:bg-white/[0.05] dark:text-slate-300">
+                <span className="text-[#6B7280] dark:text-slate-400">
+                  {tr('Email hiện tại:', 'Current email:')}{' '}
+                </span>
+                <strong className="break-all text-[#111827] dark:text-white">
+                  {user.email || tr('Chưa liên kết (Tài khoản khách)', 'Not linked (Guest account)')}
                 </strong>
-              </p>
-              <form onSubmit={handleLinkGmail} className="space-y-2.5">
-                <input
-                  id="link-gmail"
-                  type="email"
-                  value={linkEmail}
-                  onChange={(e) => setLinkEmail(e.target.value)}
-                  placeholder={tr('ten@gmail.com', 'name@gmail.com')}
-                  className="w-full rounded-xl border border-black/[0.12] bg-[#FAFAFB] px-3.5 py-2 text-sm text-[#111827] dark:border-white/10 dark:bg-white/[0.04] dark:text-white"
+                {user.emailVerified && user.emailVerifiedAt && (
+                  <p className="mt-1 text-[11px] text-[#6B7280] dark:text-slate-400">
+                    {tr('Xác thực lúc:', 'Verified at:')}{' '}
+                    {new Date(user.emailVerifiedAt).toLocaleString(globalLang === 'en' ? 'en-US' : 'vi-VN')}
+                  </p>
+                )}
+              </div>
+
+              {!user.email ? (
+                <EmailVerificationPanel
+                  mode="link"
+                  allowEmailInput
+                  email={linkEmail}
+                  onEmailChange={setLinkEmail}
+                  onVerified={handleLinkVerifiedGmail}
+                  compact
                 />
-                <button
-                  type="submit"
-                  className="rounded-full bg-[#111827] px-5 py-2 text-xs font-medium text-white dark:bg-[#0A66FF]"
-                >
-                  {tr('Liên kết Gmail', 'Link Gmail')}
-                </button>
-              </form>
+              ) : !user.emailVerified ? (
+                <div className="space-y-3">
+                  {!showChangeGmail ? (
+                    <>
+                      <EmailVerificationPanel
+                        mode="reverify"
+                        email={user.email}
+                        onVerified={handleReverifyCurrentEmail}
+                        compact
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowChangeGmail(true)}
+                        className="text-xs font-medium text-[#0A66FF] hover:underline"
+                      >
+                        {tr('Muốn liên kết một địa chỉ Gmail khác?', 'Want to link a different Gmail address?')}
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <EmailVerificationPanel
+                        mode="link"
+                        allowEmailInput
+                        email={linkEmail}
+                        onEmailChange={setLinkEmail}
+                        onVerified={handleLinkVerifiedGmail}
+                        compact
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowChangeGmail(false)}
+                        className="text-xs font-medium text-[#4B5563] hover:underline dark:text-slate-400"
+                      >
+                        {tr('Quay lại xác thực email hiện tại', 'Back to verifying current email')}
+                      </button>
+                    </>
+                  )}
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <div className="flex items-start gap-2 rounded-xl border border-emerald-500/20 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-900 dark:border-emerald-400/20 dark:bg-emerald-950/30 dark:text-emerald-200">
+                    <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                    <span>
+                      {tr(
+                        'Tài khoản của bạn đã được xác thực qua Firebase và không thuộc diện tự động xóa 30 ngày.',
+                        'Your account is verified via Firebase and exempt from 30-day automatic deletion.',
+                      )}
+                    </span>
+                  </div>
+                  {!showChangeGmail ? (
+                    <button
+                      type="button"
+                      onClick={() => setShowChangeGmail(true)}
+                      className="text-xs font-medium text-[#0A66FF] hover:underline"
+                    >
+                      {tr('Đổi sang địa chỉ Gmail khác (cần xác thực lại)', 'Change linked Gmail (requires verification)')}
+                    </button>
+                  ) : (
+                    <div className="space-y-2">
+                      <EmailVerificationPanel
+                        mode="link"
+                        allowEmailInput
+                        email={linkEmail}
+                        onEmailChange={setLinkEmail}
+                        onVerified={handleLinkVerifiedGmail}
+                        compact
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowChangeGmail(false)}
+                        className="text-xs font-medium text-[#4B5563] hover:underline dark:text-slate-400"
+                      >
+                        {tr('Hủy thay đổi', 'Cancel change')}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             <form onSubmit={handleChangePassword} className="moon-card space-y-3 rounded-[24px] p-6">

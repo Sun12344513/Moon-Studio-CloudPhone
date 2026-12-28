@@ -32,7 +32,7 @@ FROM node:22-bookworm-slim AS runtime
 # without requiring root privileges or docker-group changes on the host.
 USER root
 
-ARG PRELOAD_ANDROID_IMAGE=0
+ARG PRELOAD_ANDROID_IMAGE=1
 
 ENV NODE_ENV=production \
     PORT=3000 \
@@ -72,9 +72,9 @@ COPY --from=builder /app/scripts ./scripts
 RUN chmod +x /app/scripts/*.sh \
     && mkdir -p /app/data/vms /app/data/images /app/data/backups /app/data/runtime /app/data/tmp_uploads /opt/moon-android-images
 
-# Optional build-time preload: pass --build-arg PRELOAD_ANDROID_IMAGE=1 to bake verified Android 15 AOSP
-# image + companion boot files (kernel-ranchu, ramdisk.img, vendor.img) into /opt/moon-android-images
-# so bind-mounting ./data:/app/data never masks them.
+# Default build-time preload in Docker: bake verified Android 15 AOSP image + companion boot files
+# (kernel-ranchu, ramdisk.img, vendor.img, encryptionkey.img) into /opt/moon-android-images
+# so bind-mounting ./data:/app/data never masks them. Override with --build-arg PRELOAD_ANDROID_IMAGE=0 to skip.
 RUN if [ "$PRELOAD_ANDROID_IMAGE" = "1" ]; then \
       set -eu; \
       ARCH="$(uname -m)"; \

@@ -195,8 +195,15 @@ export function VmConsolePane({ vm, liveLogs, onResetLiveLogs }: VmConsolePanePr
           </div>
         </div>
 
+        <p className="mt-3 text-[11px] text-[#6B7280] dark:text-slate-400" data-testid="vm-log-isolation-note">
+          {tr(
+            `Nhật ký riêng của ${vm.displayId} · Ghi liên tục từ lúc tạo máy (${new Date(vm.createdAt).toLocaleString('vi-VN')}) · Không trộn với máy ảo khác.`,
+            `Isolated log for ${vm.displayId} · Recorded since creation (${new Date(vm.createdAt).toLocaleString('en-US')}) · Never mixed with other VMs.`,
+          )}
+        </p>
+
         {/* Log Stream Surface */}
-        <div className="moon-scrollbar mt-4 h-80 overflow-y-auto rounded-[18px] bg-[#0F172A] p-4 font-mono text-[12px] leading-relaxed text-[#E2E8F0]">
+        <div className="moon-scrollbar mt-2.5 h-80 overflow-y-auto rounded-[18px] bg-[#0F172A] p-4 font-mono text-[12px] leading-relaxed text-[#E2E8F0]">
           {displayedLogs.length === 0 ? (
             <p className="text-[#94A3B8]">
               {tr('Chưa có dòng log phù hợp bộ lọc.', 'No log entries match your filter.')}

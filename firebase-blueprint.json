@@ -1,0 +1,52 @@
+{
+  "entities": {
+    "UserVerification": {
+      "title": "User Verification Record",
+      "description": "Tracks a verified email binding owned strictly by the authenticated Firebase user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 5,
+          "maxLength": 120,
+          "pattern": "^[a-zA-Z0-9._%+-]+@gmail\\.com$",
+          "description": "Verified Gmail address matching the Firebase ID token."
+        },
+        "emailVerified": {
+          "type": "boolean",
+          "description": "Must be true and match request.auth.token.email_verified."
+        },
+        "provider": {
+          "type": "string",
+          "enum": ["password", "google.com"],
+          "description": "Firebase Auth verification provider used."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when verification record was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when verification record was last updated."
+        }
+      },
+      "required": ["userId", "email", "emailVerified", "provider", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/userVerifications/{userId}": {
+      "schema": { "$ref": "#/entities/UserVerification" },
+      "description": "PII-isolated email verification record accessible only by the verified owner."
+    }
+  }
+}

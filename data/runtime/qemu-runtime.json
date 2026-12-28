@@ -1,0 +1,11 @@
+{
+  "updatedAt": "2026-12-28T14:09:48.127Z",
+  "accelPriority": [
+    "tcg",
+    "kvm"
+  ],
+  "defaultMachine": "q35",
+  "deviceProfile": "Google Pixel-style (1080x2400 @ 420dpi)",
+  "imagesDir": "/app/applet/data/images",
+  "runtimeBinDir": "/app/applet/data/runtime/bin"
+}

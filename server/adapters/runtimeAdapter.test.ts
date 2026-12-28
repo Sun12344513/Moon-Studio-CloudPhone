@@ -307,14 +307,25 @@ test('detectAndroidBootArtifacts and buildQemuLaunchPlan wire -kernel/-initrd an
     assert.equal(withKernel.ramdiskPath, ramdiskPath);
     assert.equal(withKernel.vendorPath, vendorPath);
 
-    const bootPlan = buildQemuLaunchPlan(makeVm(), tmpDir, makeCaps({ androidImagesFound: [imgPath] }));
+    const serialLog = path.join(tmpDir, 'kernel-serial.log');
+    const bootPlan = buildQemuLaunchPlan(makeVm(), tmpDir, makeCaps({ androidImagesFound: [imgPath] }), {
+      serialLogPath: serialLog,
+    });
+    assert.equal(bootPlan.args.includes('-machine'), true);
+    assert.equal(bootPlan.args.includes('q35'), true);
     assert.equal(bootPlan.args.includes('-kernel'), true);
     assert.equal(bootPlan.args.includes(kernelPath), true);
     assert.equal(bootPlan.args.includes('-initrd'), true);
     assert.equal(bootPlan.args.includes(ramdiskPath), true);
     assert.equal(bootPlan.args.includes('-append'), true);
+    assert.equal(bootPlan.args.some((a) => a.includes('console=tty0 console=ttyS0')), true);
+    assert.equal(bootPlan.args.includes('-vga'), true);
+    assert.equal(bootPlan.args.includes('virtio'), true);
+    assert.equal(bootPlan.args.includes('-serial'), true);
+    assert.equal(bootPlan.args.includes(`file:${serialLog}`), true);
     assert.equal(bootPlan.args.some((a) => a.includes(vendorPath)), true);
     assert.equal(bootPlan.reason.includes('SeaBIOS'), false);
+    assert.equal(bootPlan.reason.includes('Android Emulator'), true);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

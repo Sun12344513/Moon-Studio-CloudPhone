@@ -173,6 +173,138 @@
         "termsVersionAccepted": "1.1.0",
         "termsAcceptedAt": "2026-12-28T13:52:28.815Z"
       }
+    },
+    {
+      "id": "usr_fc9bbfa6-ff7",
+      "email": null,
+      "emailNormalized": null,
+      "emailVerified": false,
+      "displayName": "Theme Check",
+      "username": "thmchk023870",
+      "usernameNormalized": "thmchk023870",
+      "avatarUrl": null,
+      "passwordHash": "65bc1e342582ffdfae28490f85e08364:239f3231280635ba305256bad11c87b83ae136578a45ac3d7d92ea81d2997e14ad4977155ac80ea284934d7f72823e1ccb2262241645c34b08638a5cfd265c57",
+      "role": "user",
+      "suspended": false,
+      "suspendedUntil": null,
+      "suspensionReason": null,
+      "welcomeNotificationSent": true,
+      "vmQuota": 3,
+      "maxCpuPerVm": 4,
+      "maxRamMbPerVm": 4096,
+      "createdAt": "2026-12-28T14:10:23.889Z",
+      "guestExpiresAt": "2027-01-27T14:10:23.889Z",
+      "notificationPrefs": {
+        "vmLifecycle": true,
+        "apkAndFiles": true,
+        "supportReplies": true,
+        "systemBroadcasts": true,
+        "guestExpiry": true,
+        "pushEnabled": false
+      },
+      "preferences": {
+        "language": "vi",
+        "theme": "system",
+        "timezone": "Asia/Ho_Chi_Minh",
+        "localKeyboardDefault": false,
+        "localKeyboardGlobal": false
+      },
+      "onboarding": {
+        "completed": true,
+        "languageSelected": true,
+        "themeSelected": true,
+        "termsAccepted": true,
+        "termsVersionAccepted": "1.1.0",
+        "termsAcceptedAt": "2026-12-28T14:10:28.008Z"
+      }
+    },
+    {
+      "id": "usr_db824be3-4cb",
+      "email": null,
+      "emailNormalized": null,
+      "emailVerified": false,
+      "displayName": "Theme Check",
+      "username": "thmchk056371",
+      "usernameNormalized": "thmchk056371",
+      "avatarUrl": null,
+      "passwordHash": "5f05407d8bfb324236a1873310cdbb63:eef463b435bde9b0ef17ca96eccb6e65a2e9113a0f166946d9cd31cc5ce308e53ed451192b2cd7a98b44ea19f1872ae4381dae98439ce093da628af383acde6f",
+      "role": "user",
+      "suspended": false,
+      "suspendedUntil": null,
+      "suspensionReason": null,
+      "welcomeNotificationSent": true,
+      "vmQuota": 3,
+      "maxCpuPerVm": 4,
+      "maxRamMbPerVm": 4096,
+      "createdAt": "2026-12-28T14:10:56.376Z",
+      "guestExpiresAt": "2027-01-27T14:10:56.376Z",
+      "notificationPrefs": {
+        "vmLifecycle": true,
+        "apkAndFiles": true,
+        "supportReplies": true,
+        "systemBroadcasts": true,
+        "guestExpiry": true,
+        "pushEnabled": false
+      },
+      "preferences": {
+        "language": "vi",
+        "theme": "system",
+        "timezone": "Asia/Ho_Chi_Minh",
+        "localKeyboardDefault": false,
+        "localKeyboardGlobal": false
+      },
+      "onboarding": {
+        "completed": true,
+        "languageSelected": true,
+        "themeSelected": true,
+        "termsAccepted": true,
+        "termsVersionAccepted": "1.1.0",
+        "termsAcceptedAt": "2026-12-28T14:11:00.055Z"
+      }
+    },
+    {
+      "id": "usr_75c266c0-343",
+      "email": null,
+      "emailNormalized": null,
+      "emailVerified": false,
+      "displayName": "Nav Check",
+      "username": "navchk142011",
+      "usernameNormalized": "navchk142011",
+      "avatarUrl": null,
+      "passwordHash": "01985ba7e7c34904365ad26452429a3c:f9659ffeb5631400f9e2b4415e455b385a794a4c93dda263a6e67ac07fce195e1b68d3ba2d7cd14ef9e1975fbbe0167981dc13072038eb271e026bbb2cd5108a",
+      "role": "user",
+      "suspended": false,
+      "suspendedUntil": null,
+      "suspensionReason": null,
+      "welcomeNotificationSent": true,
+      "vmQuota": 3,
+      "maxCpuPerVm": 4,
+      "maxRamMbPerVm": 4096,
+      "createdAt": "2026-12-28T14:12:22.037Z",
+      "guestExpiresAt": "2027-01-27T14:12:22.037Z",
+      "notificationPrefs": {
+        "vmLifecycle": true,
+        "apkAndFiles": true,
+        "supportReplies": true,
+        "systemBroadcasts": true,
+        "guestExpiry": true,
+        "pushEnabled": false
+      },
+      "preferences": {
+        "language": "vi",
+        "theme": "system",
+        "timezone": "Asia/Ho_Chi_Minh",
+        "localKeyboardDefault": false,
+        "localKeyboardGlobal": false
+      },
+      "onboarding": {
+        "completed": true,
+        "languageSelected": true,
+        "themeSelected": true,
+        "termsAccepted": true,
+        "termsVersionAccepted": "1.1.0",
+        "termsAcceptedAt": "2026-12-28T14:12:25.901Z"
+      }
     }
   ],
   "sessions": [
@@ -189,7 +321,7 @@
       "tokenHash": "95330cb46ae048f55046984ed3c1eeaab49f26386d88fbb57e89a4510502c56c",
       "userId": "usr_admin_ea249988",
       "createdAt": "2026-12-27T15:07:38.511Z",
-      "lastActiveAt": "2026-12-27T15:07:41.446Z",
+      "lastActiveAt": "2026-12-28T14:37:57.146Z",
       "userAgent": "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36"
     },
     {
@@ -215,10 +347,325 @@
       "createdAt": "2026-12-28T13:52:25.100Z",
       "lastActiveAt": "2026-12-28T13:52:28.815Z",
       "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/155.0.8059.12 Safari/537.36"
+    },
+    {
+      "id": "ses_8b4157c0-b74",
+      "tokenHash": "f973b75ef4d87cde249fb768a96880018c83a148417736cded9cf75057e8e54b",
+      "userId": "usr_fc9bbfa6-ff7",
+      "createdAt": "2026-12-28T14:10:23.949Z",
+      "lastActiveAt": "2026-12-28T14:10:28.734Z",
+      "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/155.0.8059.12 Safari/537.36"
+    },
+    {
+      "id": "ses_7b474b00-23a",
+      "tokenHash": "9d02668fdb3870e70e64a35a110dbda5d9bac29dc48d1f7d957c0d9266a06791",
+      "userId": "usr_db824be3-4cb",
+      "createdAt": "2026-12-28T14:10:56.422Z",
+      "lastActiveAt": "2026-12-28T14:11:00.055Z",
+      "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/155.0.8059.12 Safari/537.36"
+    },
+    {
+      "id": "ses_7b17bcea-5dc",
+      "tokenHash": "c0ec9eaf43970dc1c9129452d8e1527806502ea1fdbc5c212e62dc26da4ec11f",
+      "userId": "usr_75c266c0-343",
+      "createdAt": "2026-12-28T14:12:22.123Z",
+      "lastActiveAt": "2026-12-28T14:12:25.901Z",
+      "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/155.0.8059.12 Safari/537.36"
     }
   ],
   "pushDevices": [],
   "vms": [
+    {
+      "id": "ms-vm-bccb0bde",
+      "displayId": "#MS-DJ5ZZP",
+      "ownerId": "usr_75c266c0-343",
+      "ownerUsername": "navchk142011",
+      "name": "Moon Pixel Nav",
+      "androidVersion": "Android 15 (AOSP)",
+      "deviceProfile": "Pixel-style profile (1080×2400 @ 420dpi)",
+      "imageSourceLabel": "android-15-system.img",
+      "cpuCores": 2,
+      "ramMb": 2048,
+      "diskGb": 16,
+      "status": "stopped",
+      "autoRestart": true,
+      "adbPort": 5568,
+      "vncPort": 5907,
+      "wsStreamPath": "/ws/vm/ms-vm-bccb0bde",
+      "pid": null,
+      "startedAt": null,
+      "uptimeSeconds": 0,
+      "lastError": null,
+      "lastErrorCode": null,
+      "cpuUsagePercent": null,
+      "ramUsageMb": null,
+      "createdAt": "2026-12-28T14:12:22.603Z",
+      "updatedAt": "2026-12-28T14:12:22.606Z",
+      "autoInstallApk": false,
+      "storageUsedBytes": 0,
+      "runtimeMode": "qemu-tcg",
+      "runtimeNotice": null,
+      "sensors": {
+        "rotation": "portrait",
+        "accelX": 0,
+        "accelY": 9.8,
+        "accelZ": 0,
+        "orientationAzimuth": 0,
+        "orientationPitch": 0,
+        "orientationRoll": 0,
+        "lastShakeAt": null,
+        "lastVibrateAt": null
+      },
+      "network": {
+        "enabled": false,
+        "currentProxyId": null,
+        "currentIp": null,
+        "currentPort": null,
+        "currentProtocol": null,
+        "currentCountry": null,
+        "currentProvider": null,
+        "status": "Unassigned",
+        "latencyMs": null,
+        "latencyThresholdMs": 1500,
+        "lastCheckedAt": null,
+        "lastErrorCode": null,
+        "lastErrorDetail": null,
+        "consecutiveFailures": 0,
+        "userKeptCurrent": false,
+        "keepCurrentReason": null,
+        "outboundVerified": false,
+        "outboundIp": null,
+        "lastAlertSentAt": null,
+        "fallbackToHostBlocked": true,
+        "internetMayBeBlocked": false,
+        "expiresAt": null,
+        "appliedConfigPath": null
+      },
+      "rootPolicy": {
+        "mode": "off",
+        "supportedByImage": false,
+        "supportNote": "Cần kiểm tra image AOSP userdebug/Magisk để xác nhận khả năng su binary.",
+        "apps": [
+          {
+            "packageName": "com.termux",
+            "appLabel": "Termux",
+            "allowed": false,
+            "updatedAt": "2026-12-28T14:12:22.603Z",
+            "updatedBy": "navchk142011"
+          },
+          {
+            "packageName": "com.topjohnwu.magisk",
+            "appLabel": "Manager Utility",
+            "allowed": false,
+            "updatedAt": "2026-12-28T14:12:22.603Z",
+            "updatedBy": "navchk142011"
+          }
+        ],
+        "history": [
+          {
+            "id": "rh_4357d19a",
+            "action": "mode_change",
+            "detail": "[#MS-DJ5ZZP] Khởi tạo máy ảo với chế độ Root OFF.",
+            "timestamp": "2026-12-28T14:12:22.603Z",
+            "actor": "navchk142011"
+          }
+        ]
+      }
+    },
+    {
+      "id": "ms-vm-ce4249d0",
+      "displayId": "#MS-DY7TCL",
+      "ownerId": "usr_db824be3-4cb",
+      "ownerUsername": "thmchk056371",
+      "name": "Moon Pixel Light",
+      "androidVersion": "Android 15 (AOSP)",
+      "deviceProfile": "Pixel-style profile (1080×2400 @ 420dpi)",
+      "imageSourceLabel": "android-15-system.img",
+      "cpuCores": 2,
+      "ramMb": 2048,
+      "diskGb": 16,
+      "status": "stopped",
+      "autoRestart": true,
+      "adbPort": 5566,
+      "vncPort": 5906,
+      "wsStreamPath": "/ws/vm/ms-vm-ce4249d0",
+      "pid": null,
+      "startedAt": null,
+      "uptimeSeconds": 0,
+      "lastError": null,
+      "lastErrorCode": null,
+      "cpuUsagePercent": null,
+      "ramUsageMb": null,
+      "createdAt": "2026-12-28T14:10:56.831Z",
+      "updatedAt": "2026-12-28T14:10:56.833Z",
+      "autoInstallApk": false,
+      "storageUsedBytes": 0,
+      "runtimeMode": "qemu-tcg",
+      "runtimeNotice": null,
+      "sensors": {
+        "rotation": "portrait",
+        "accelX": 0,
+        "accelY": 9.8,
+        "accelZ": 0,
+        "orientationAzimuth": 0,
+        "orientationPitch": 0,
+        "orientationRoll": 0,
+        "lastShakeAt": null,
+        "lastVibrateAt": null
+      },
+      "network": {
+        "enabled": false,
+        "currentProxyId": null,
+        "currentIp": null,
+        "currentPort": null,
+        "currentProtocol": null,
+        "currentCountry": null,
+        "currentProvider": null,
+        "status": "Unassigned",
+        "latencyMs": null,
+        "latencyThresholdMs": 1500,
+        "lastCheckedAt": null,
+        "lastErrorCode": null,
+        "lastErrorDetail": null,
+        "consecutiveFailures": 0,
+        "userKeptCurrent": false,
+        "keepCurrentReason": null,
+        "outboundVerified": false,
+        "outboundIp": null,
+        "lastAlertSentAt": null,
+        "fallbackToHostBlocked": true,
+        "internetMayBeBlocked": false,
+        "expiresAt": null,
+        "appliedConfigPath": null
+      },
+      "rootPolicy": {
+        "mode": "off",
+        "supportedByImage": false,
+        "supportNote": "Cần kiểm tra image AOSP userdebug/Magisk để xác nhận khả năng su binary.",
+        "apps": [
+          {
+            "packageName": "com.termux",
+            "appLabel": "Termux",
+            "allowed": false,
+            "updatedAt": "2026-12-28T14:10:56.831Z",
+            "updatedBy": "thmchk056371"
+          },
+          {
+            "packageName": "com.topjohnwu.magisk",
+            "appLabel": "Manager Utility",
+            "allowed": false,
+            "updatedAt": "2026-12-28T14:10:56.831Z",
+            "updatedBy": "thmchk056371"
+          }
+        ],
+        "history": [
+          {
+            "id": "rh_86f676bf",
+            "action": "mode_change",
+            "detail": "[#MS-DY7TCL] Khởi tạo máy ảo với chế độ Root OFF.",
+            "timestamp": "2026-12-28T14:10:56.831Z",
+            "actor": "thmchk056371"
+          }
+        ]
+      }
+    },
+    {
+      "id": "ms-vm-8d96279d",
+      "displayId": "#MS-PE3NVR",
+      "ownerId": "usr_fc9bbfa6-ff7",
+      "ownerUsername": "thmchk023870",
+      "name": "Moon Pixel Light",
+      "androidVersion": "Android 15 (AOSP)",
+      "deviceProfile": "Pixel-style profile (1080×2400 @ 420dpi)",
+      "imageSourceLabel": "android-15-system.img",
+      "cpuCores": 2,
+      "ramMb": 2048,
+      "diskGb": 16,
+      "status": "stopped",
+      "autoRestart": true,
+      "adbPort": 5564,
+      "vncPort": 5905,
+      "wsStreamPath": "/ws/vm/ms-vm-8d96279d",
+      "pid": null,
+      "startedAt": null,
+      "uptimeSeconds": 0,
+      "lastError": null,
+      "lastErrorCode": null,
+      "cpuUsagePercent": null,
+      "ramUsageMb": null,
+      "createdAt": "2026-12-28T14:10:24.347Z",
+      "updatedAt": "2026-12-28T14:10:24.349Z",
+      "autoInstallApk": false,
+      "storageUsedBytes": 0,
+      "runtimeMode": "qemu-tcg",
+      "runtimeNotice": null,
+      "sensors": {
+        "rotation": "portrait",
+        "accelX": 0,
+        "accelY": 9.8,
+        "accelZ": 0,
+        "orientationAzimuth": 0,
+        "orientationPitch": 0,
+        "orientationRoll": 0,
+        "lastShakeAt": null,
+        "lastVibrateAt": null
+      },
+      "network": {
+        "enabled": false,
+        "currentProxyId": null,
+        "currentIp": null,
+        "currentPort": null,
+        "currentProtocol": null,
+        "currentCountry": null,
+        "currentProvider": null,
+        "status": "Unassigned",
+        "latencyMs": null,
+        "latencyThresholdMs": 1500,
+        "lastCheckedAt": null,
+        "lastErrorCode": null,
+        "lastErrorDetail": null,
+        "consecutiveFailures": 0,
+        "userKeptCurrent": false,
+        "keepCurrentReason": null,
+        "outboundVerified": false,
+        "outboundIp": null,
+        "lastAlertSentAt": null,
+        "fallbackToHostBlocked": true,
+        "internetMayBeBlocked": false,
+        "expiresAt": null,
+        "appliedConfigPath": null
+      },
+      "rootPolicy": {
+        "mode": "off",
+        "supportedByImage": false,
+        "supportNote": "Cần kiểm tra image AOSP userdebug/Magisk để xác nhận khả năng su binary.",
+        "apps": [
+          {
+            "packageName": "com.termux",
+            "appLabel": "Termux",
+            "allowed": false,
+            "updatedAt": "2026-12-28T14:10:24.347Z",
+            "updatedBy": "thmchk023870"
+          },
+          {
+            "packageName": "com.topjohnwu.magisk",
+            "appLabel": "Manager Utility",
+            "allowed": false,
+            "updatedAt": "2026-12-28T14:10:24.347Z",
+            "updatedBy": "thmchk023870"
+          }
+        ],
+        "history": [
+          {
+            "id": "rh_3d1e7758",
+            "action": "mode_change",
+            "detail": "[#MS-PE3NVR] Khởi tạo máy ảo với chế độ Root OFF.",
+            "timestamp": "2026-12-28T14:10:24.347Z",
+            "actor": "thmchk023870"
+          }
+        ]
+      }
+    },
     {
       "id": "ms-vm-0d738e3e",
       "displayId": "#MS-U8AL7T",
@@ -231,24 +678,24 @@
       "cpuCores": 2,
       "ramMb": 2048,
       "diskGb": 16,
-      "status": "stopped",
+      "status": "error",
       "autoRestart": true,
       "adbPort": 5562,
       "vncPort": 5904,
       "wsStreamPath": "/ws/vm/ms-vm-0d738e3e",
       "pid": null,
       "startedAt": null,
-      "uptimeSeconds": 0,
-      "lastError": null,
-      "lastErrorCode": null,
+      "uptimeSeconds": 611,
+      "lastError": "Không thể khởi động CloudPhone. Vui lòng thử lại hoặc liên hệ hỗ trợ.",
+      "lastErrorCode": "MS-VM-001",
       "cpuUsagePercent": null,
       "ramUsageMb": null,
       "createdAt": "2026-12-28T13:52:25.527Z",
-      "updatedAt": "2026-12-28T13:52:25.530Z",
+      "updatedAt": "2026-12-28T14:22:27.600Z",
       "autoInstallApk": false,
       "storageUsedBytes": 0,
       "runtimeMode": "unavailable",
-      "runtimeNotice": "Môi trường hiện tại chưa có runtime QEMU/Android image tương thích.",
+      "runtimeNotice": "Không thể khởi động CloudPhone. Vui lòng thử lại hoặc liên hệ hỗ trợ.",
       "sensors": {
         "rotation": "portrait",
         "accelX": 0,
@@ -611,6 +1058,291 @@
   "tickets": [],
   "notifications": [
     {
+      "id": "ntf_b115354f-cd4",
+      "userId": "usr_test_pin",
+      "category": "vm",
+      "title": "CloudPhone Created Successfully!",
+      "message": "CloudPhone của bạn đã được tạo thành công!\n\nMachine: Pinned Log Phone\nMachine ID: #MS-N4MZDE\nCPU: 2 Cores\nRAM: 2048 MB\n\nCloudPhone của bạn đã sẵn sàng để khởi động.",
+      "vmId": "ms-vm-1d72a131",
+      "vmDisplayId": "#MS-N4MZDE",
+      "actionKind": "open_vm",
+      "actionLabel": "Mở máy ngay",
+      "proxyWarning": null,
+      "read": false,
+      "createdAt": "2026-12-28T14:33:23.511Z",
+      "linkView": "vm"
+    },
+    {
+      "id": "ntf_9f1ad1e1-e48",
+      "userId": "usr_test_log_b",
+      "category": "vm",
+      "title": "CloudPhone Created Successfully!",
+      "message": "CloudPhone của bạn đã được tạo thành công!\n\nMachine: Iso Phone B\nMachine ID: #MS-RLC986\nCPU: 2 Cores\nRAM: 2048 MB\n\nCloudPhone của bạn đã sẵn sàng để khởi động.",
+      "vmId": "ms-vm-6df080ce",
+      "vmDisplayId": "#MS-RLC986",
+      "actionKind": "open_vm",
+      "actionLabel": "Mở máy ngay",
+      "proxyWarning": null,
+      "read": false,
+      "createdAt": "2026-12-28T14:33:23.065Z",
+      "linkView": "vm"
+    },
+    {
+      "id": "ntf_e8756d85-86e",
+      "userId": "usr_test_log_a",
+      "category": "vm",
+      "title": "CloudPhone Created Successfully!",
+      "message": "CloudPhone của bạn đã được tạo thành công!\n\nMachine: Iso Phone A\nMachine ID: #MS-XLWFRM\nCPU: 2 Cores\nRAM: 2048 MB\n\nCloudPhone của bạn đã sẵn sàng để khởi động.",
+      "vmId": "ms-vm-f31c9ea1",
+      "vmDisplayId": "#MS-XLWFRM",
+      "actionKind": "open_vm",
+      "actionLabel": "Mở máy ngay",
+      "proxyWarning": null,
+      "read": false,
+      "createdAt": "2026-12-28T14:33:22.493Z",
+      "linkView": "vm"
+    },
+    {
+      "id": "ntf_8882f5e3-e52",
+      "userId": "usr_test_pin",
+      "category": "vm",
+      "title": "CloudPhone Created Successfully!",
+      "message": "CloudPhone của bạn đã được tạo thành công!\n\nMachine: Pinned Log Phone\nMachine ID: #MS-3PZUGC\nCPU: 2 Cores\nRAM: 2048 MB\n\nCloudPhone của bạn đã sẵn sàng để khởi động.",
+      "vmId": "ms-vm-6c8a2ab0",
+      "vmDisplayId": "#MS-3PZUGC",
+      "actionKind": "open_vm",
+      "actionLabel": "Mở máy ngay",
+      "proxyWarning": null,
+      "read": false,
+      "createdAt": "2026-12-28T14:32:57.898Z",
+      "linkView": "vm"
+    },
+    {
+      "id": "ntf_81c5741f-08c",
+      "userId": "usr_test_log_b",
+      "category": "vm",
+      "title": "CloudPhone Created Successfully!",
+      "message": "CloudPhone của bạn đã được tạo thành công!\n\nMachine: Iso Phone B\nMachine ID: #MS-626SK6\nCPU: 2 Cores\nRAM: 2048 MB\n\nCloudPhone của bạn đã sẵn sàng để khởi động.",
+      "vmId": "ms-vm-1133002d",
+      "vmDisplayId": "#MS-626SK6",
+      "actionKind": "open_vm",
+      "actionLabel": "Mở máy ngay",
+      "proxyWarning": null,
+      "read": false,
+      "createdAt": "2026-12-28T14:32:57.458Z",
+      "linkView": "vm"
+    },
+    {
+      "id": "ntf_bd333d85-d4d",
+      "userId": "usr_test_log_a",
+      "category": "vm",
+      "title": "CloudPhone Created Successfully!",
+      "message": "CloudPhone của bạn đã được tạo thành công!\n\nMachine: Iso Phone A\nMachine ID: #MS-QUDYY7\nCPU: 2 Cores\nRAM: 2048 MB\n\nCloudPhone của bạn đã sẵn sàng để khởi động.",
+      "vmId": "ms-vm-9c96b534",
+      "vmDisplayId": "#MS-QUDYY7",
+      "actionKind": "open_vm",
+      "actionLabel": "Mở máy ngay",
+      "proxyWarning": null,
+      "read": false,
+      "createdAt": "2026-12-28T14:32:57.008Z",
+      "linkView": "vm"
+    },
+    {
+      "id": "ntf_c006ae7b-9b1",
+      "userId": "usr_d3603d2b-b8f",
+      "category": "vm",
+      "title": "Moon Studio",
+      "message": "Xin chào, đây là tin nhắn hệ thống: Máy ảo \"#MS-U8AL7T\" của bạn đã gặp lỗi và không thể khởi động. Bạn muốn được hỗ trợ?",
+      "vmId": "ms-vm-0d738e3e",
+      "vmDisplayId": "#MS-U8AL7T",
+      "actionKind": "support",
+      "actionLabel": "Tạo vé hỗ trợ ngay",
+      "proxyWarning": null,
+      "read": false,
+      "createdAt": "2026-12-28T14:22:27.600Z",
+      "linkView": "support"
+    },
+    {
+      "id": "ntf_15d2621f-9d4",
+      "userId": "usr_75c266c0-343",
+      "category": "vm",
+      "title": "CloudPhone Created Successfully!",
+      "message": "CloudPhone của bạn đã được tạo thành công!\n\nMachine: Moon Pixel Nav\nMachine ID: #MS-DJ5ZZP\nCPU: 2 Cores\nRAM: 2048 MB\n\nCloudPhone của bạn đã sẵn sàng để khởi động.",
+      "vmId": "ms-vm-bccb0bde",
+      "vmDisplayId": "#MS-DJ5ZZP",
+      "actionKind": "open_vm",
+      "actionLabel": "Mở máy ngay",
+      "proxyWarning": null,
+      "read": false,
+      "createdAt": "2026-12-28T14:12:22.605Z",
+      "linkView": "vm"
+    },
+    {
+      "id": "ntf_bcbe2898-809",
+      "userId": "usr_75c266c0-343",
+      "category": "guest",
+      "title": "Lưu ý tài khoản khách",
+      "message": "Tài khoản khách sẽ tự động xóa sau 30 ngày nếu chưa liên kết Gmail trong Cài đặt → Bảo mật → Liên kết Gmail.",
+      "vmId": null,
+      "vmDisplayId": null,
+      "actionKind": "none",
+      "actionLabel": null,
+      "proxyWarning": null,
+      "read": false,
+      "createdAt": "2026-12-28T14:12:22.127Z",
+      "linkView": "settings"
+    },
+    {
+      "id": "ntf_0a6780b0-a7a",
+      "userId": "usr_75c266c0-343",
+      "category": "account",
+      "title": "Moon Studio — Welcome!",
+      "message": "Chào mừng bạn đến với Moon Studio CloudPhone!\n\nCảm ơn bạn đã lựa chọn dịch vụ của chúng tôi.\nTài khoản của bạn đã được tạo thành công. Bạn hiện có thể bắt đầu tạo và quản lý CloudPhone Android của mình.\n\nChúc bạn có những trải nghiệm tuyệt vời cùng Moon Studio!\n\n— Moon Studio Team",
+      "vmId": null,
+      "vmDisplayId": null,
+      "actionKind": "none",
+      "actionLabel": null,
+      "proxyWarning": null,
+      "read": false,
+      "createdAt": "2026-12-28T14:12:22.127Z",
+      "linkView": "dashboard"
+    },
+    {
+      "id": "ntf_628678de-ef2",
+      "userId": "usr_d3603d2b-b8f",
+      "category": "vm",
+      "title": "Máy ảo đã khởi động",
+      "message": "\"Moon Pixel Mobile\" (#MS-U8AL7T) đang chạy bằng qemu-tcg.",
+      "vmId": null,
+      "vmDisplayId": "#MS-U8AL7T",
+      "actionKind": "none",
+      "actionLabel": null,
+      "proxyWarning": null,
+      "read": false,
+      "createdAt": "2026-12-28T14:12:11.755Z",
+      "linkView": "vm"
+    },
+    {
+      "id": "ntf_92de8bfe-a0a",
+      "userId": "usr_db824be3-4cb",
+      "category": "vm",
+      "title": "CloudPhone Created Successfully!",
+      "message": "CloudPhone của bạn đã được tạo thành công!\n\nMachine: Moon Pixel Light\nMachine ID: #MS-DY7TCL\nCPU: 2 Cores\nRAM: 2048 MB\n\nCloudPhone của bạn đã sẵn sàng để khởi động.",
+      "vmId": "ms-vm-ce4249d0",
+      "vmDisplayId": "#MS-DY7TCL",
+      "actionKind": "open_vm",
+      "actionLabel": "Mở máy ngay",
+      "proxyWarning": null,
+      "read": false,
+      "createdAt": "2026-12-28T14:10:56.832Z",
+      "linkView": "vm"
+    },
+    {
+      "id": "ntf_170b77de-d84",
+      "userId": "usr_db824be3-4cb",
+      "category": "guest",
+      "title": "Lưu ý tài khoản khách",
+      "message": "Tài khoản khách sẽ tự động xóa sau 30 ngày nếu chưa liên kết Gmail trong Cài đặt → Bảo mật → Liên kết Gmail.",
+      "vmId": null,
+      "vmDisplayId": null,
+      "actionKind": "none",
+      "actionLabel": null,
+      "proxyWarning": null,
+      "read": false,
+      "createdAt": "2026-12-28T14:10:56.423Z",
+      "linkView": "settings"
+    },
+    {
+      "id": "ntf_89622eee-a2f",
+      "userId": "usr_db824be3-4cb",
+      "category": "account",
+      "title": "Moon Studio — Welcome!",
+      "message": "Chào mừng bạn đến với Moon Studio CloudPhone!\n\nCảm ơn bạn đã lựa chọn dịch vụ của chúng tôi.\nTài khoản của bạn đã được tạo thành công. Bạn hiện có thể bắt đầu tạo và quản lý CloudPhone Android của mình.\n\nChúc bạn có những trải nghiệm tuyệt vời cùng Moon Studio!\n\n— Moon Studio Team",
+      "vmId": null,
+      "vmDisplayId": null,
+      "actionKind": "none",
+      "actionLabel": null,
+      "proxyWarning": null,
+      "read": false,
+      "createdAt": "2026-12-28T14:10:56.423Z",
+      "linkView": "dashboard"
+    },
+    {
+      "id": "ntf_a153fd3e-d8d",
+      "userId": "usr_fc9bbfa6-ff7",
+      "category": "vm",
+      "title": "CloudPhone Created Successfully!",
+      "message": "CloudPhone của bạn đã được tạo thành công!\n\nMachine: Moon Pixel Light\nMachine ID: #MS-PE3NVR\nCPU: 2 Cores\nRAM: 2048 MB\n\nCloudPhone của bạn đã sẵn sàng để khởi động.",
+      "vmId": "ms-vm-8d96279d",
+      "vmDisplayId": "#MS-PE3NVR",
+      "actionKind": "open_vm",
+      "actionLabel": "Mở máy ngay",
+      "proxyWarning": null,
+      "read": false,
+      "createdAt": "2026-12-28T14:10:24.348Z",
+      "linkView": "vm"
+    },
+    {
+      "id": "ntf_79fa7692-a7d",
+      "userId": "usr_fc9bbfa6-ff7",
+      "category": "guest",
+      "title": "Lưu ý tài khoản khách",
+      "message": "Tài khoản khách sẽ tự động xóa sau 30 ngày nếu chưa liên kết Gmail trong Cài đặt → Bảo mật → Liên kết Gmail.",
+      "vmId": null,
+      "vmDisplayId": null,
+      "actionKind": "none",
+      "actionLabel": null,
+      "proxyWarning": null,
+      "read": false,
+      "createdAt": "2026-12-28T14:10:23.950Z",
+      "linkView": "settings"
+    },
+    {
+      "id": "ntf_c5790f56-0f3",
+      "userId": "usr_fc9bbfa6-ff7",
+      "category": "account",
+      "title": "Moon Studio — Welcome!",
+      "message": "Chào mừng bạn đến với Moon Studio CloudPhone!\n\nCảm ơn bạn đã lựa chọn dịch vụ của chúng tôi.\nTài khoản của bạn đã được tạo thành công. Bạn hiện có thể bắt đầu tạo và quản lý CloudPhone Android của mình.\n\nChúc bạn có những trải nghiệm tuyệt vời cùng Moon Studio!\n\n— Moon Studio Team",
+      "vmId": null,
+      "vmDisplayId": null,
+      "actionKind": "none",
+      "actionLabel": null,
+      "proxyWarning": null,
+      "read": false,
+      "createdAt": "2026-12-28T14:10:23.950Z",
+      "linkView": "dashboard"
+    },
+    {
+      "id": "ntf_fe8ec94e-ab7",
+      "userId": "usr_d3603d2b-b8f",
+      "category": "vm",
+      "title": "Máy ảo đã khởi động",
+      "message": "\"Moon Pixel Mobile\" (#MS-U8AL7T) đang chạy bằng qemu-tcg.",
+      "vmId": null,
+      "vmDisplayId": "#MS-U8AL7T",
+      "actionKind": "none",
+      "actionLabel": null,
+      "proxyWarning": null,
+      "read": false,
+      "createdAt": "2026-12-28T14:10:12.672Z",
+      "linkView": "vm"
+    },
+    {
+      "id": "ntf_d81ceb5c-b14",
+      "userId": "usr_d3603d2b-b8f",
+      "category": "vm",
+      "title": "Máy ảo đã khởi động",
+      "message": "\"Moon Pixel Mobile\" (#MS-U8AL7T) đang chạy bằng qemu-tcg.",
+      "vmId": null,
+      "vmDisplayId": "#MS-U8AL7T",
+      "actionKind": "none",
+      "actionLabel": null,
+      "proxyWarning": null,
+      "read": false,
+      "createdAt": "2026-12-28T14:08:45.981Z",
+      "linkView": "vm"
+    },
+    {
       "id": "ntf_b0bb1da1-c72",
       "userId": "usr_d3603d2b-b8f",
       "category": "vm",
@@ -778,6 +1510,19 @@
   ],
   "apkJobs": [],
   "systemErrors": [
+    {
+      "id": "err_f26a4b94-4b3",
+      "errorCode": "MS-VM-001",
+      "name": "Error",
+      "message": "QEMU đã sẵn sàng nhưng chưa tìm thấy tệp image Android 15 AOSP (.img/.qcow2) trong thư mục images.",
+      "cause": "vm_start_preflight",
+      "stack": "Error: QEMU đã sẵn sàng nhưng chưa tìm thấy tệp image Android 15 AOSP (.img/.qcow2) trong thư mục images.\n    at VmManager.startVm (/app/applet/server/vmManager.ts:534:25)\n    at Timeout._onTimeout (/app/applet/server/vmManager.ts:181:19)\n    at listOnTimeout (node:internal/timers:585:17)\n    at process.processTimers (node:internal/timers:521:7)",
+      "vmId": "ms-vm-0d738e3e",
+      "vmDisplayId": "#MS-U8AL7T",
+      "task": "vm_start_preflight",
+      "userId": "usr_d3603d2b-b8f",
+      "timestamp": "2026-12-28T14:22:27.599Z"
+    },
     {
       "id": "err_678f29c1-bb4",
       "errorCode": "MS-VM-001",
@@ -1007,6 +1752,252 @@
         "level": "info",
         "message": "[#MS-U8AL7T] Cấu hình: 2 vCPU, 2048 MB RAM, 16 GB Disk · Pixel-style profile (1080×2400 @ 420dpi).",
         "timestamp": "2026-12-28T13:52:25.529Z"
+      },
+      {
+        "id": "log_d6d7137e-678",
+        "vmId": "ms-vm-0d738e3e",
+        "source": "boot",
+        "level": "info",
+        "message": "[#MS-U8AL7T] Nhận diện môi trường & lựa chọn runtime tương thích (ưu tiên NO KVM / TCG)...",
+        "timestamp": "2026-12-28T14:08:44.766Z"
+      },
+      {
+        "id": "log_ecb9b6ab-645",
+        "vmId": "ms-vm-0d738e3e",
+        "source": "qemu",
+        "level": "info",
+        "message": "[#MS-U8AL7T] QEMU=OK, TCG(NO KVM)=OK, KVM(optional)=NOT_PRESENT, Image=OK.",
+        "timestamp": "2026-12-28T14:08:45.233Z"
+      },
+      {
+        "id": "log_1eec50f9-ba7",
+        "vmId": "ms-vm-0d738e3e",
+        "source": "qemu",
+        "level": "warn",
+        "message": "qemu-system-x86_64: -vnc: invalid option",
+        "timestamp": "2026-12-28T14:08:45.267Z"
+      },
+      {
+        "id": "log_9ef17942-789",
+        "vmId": "ms-vm-0d738e3e",
+        "source": "qemu",
+        "level": "warn",
+        "message": "[#MS-U8AL7T] Bản QEMU này không hỗ trợ -vnc — tự động chuyển sang chế độ headless (-display none).",
+        "timestamp": "2026-12-28T14:08:45.268Z"
+      },
+      {
+        "id": "log_448b182b-f3e",
+        "vmId": "ms-vm-0d738e3e",
+        "source": "event",
+        "level": "info",
+        "message": "[#MS-U8AL7T] Đã khởi động (qemu-tcg, netdev=user-hostfwd, PID=2733).",
+        "timestamp": "2026-12-28T14:08:45.980Z"
+      },
+      {
+        "id": "log_aaa3abb9-4ba",
+        "vmId": "ms-vm-0d738e3e",
+        "source": "qemu",
+        "level": "error",
+        "message": "[#MS-U8AL7T] QEMU process exited unexpectedly.",
+        "timestamp": "2026-12-28T14:10:07.540Z"
+      },
+      {
+        "id": "log_04df3beb-311",
+        "vmId": "ms-vm-0d738e3e",
+        "source": "event",
+        "level": "warn",
+        "message": "[#MS-U8AL7T] Tự động phục hồi lần 1/3 sau 4s...",
+        "timestamp": "2026-12-28T14:10:07.542Z"
+      },
+      {
+        "id": "log_0e111eaa-55d",
+        "vmId": "ms-vm-0d738e3e",
+        "source": "boot",
+        "level": "info",
+        "message": "[#MS-U8AL7T] Khởi động lại tự động...",
+        "timestamp": "2026-12-28T14:10:11.546Z"
+      },
+      {
+        "id": "log_fa5abaf4-17b",
+        "vmId": "ms-vm-0d738e3e",
+        "source": "qemu",
+        "level": "info",
+        "message": "[#MS-U8AL7T] QEMU=OK, TCG(NO KVM)=OK, KVM(optional)=NOT_PRESENT, Image=OK.",
+        "timestamp": "2026-12-28T14:10:11.936Z"
+      },
+      {
+        "id": "log_ae40c3e1-512",
+        "vmId": "ms-vm-0d738e3e",
+        "source": "qemu",
+        "level": "warn",
+        "message": "qemu-system-x86_64: -vnc: invalid option",
+        "timestamp": "2026-12-28T14:10:11.961Z"
+      },
+      {
+        "id": "log_14fd219e-df4",
+        "vmId": "ms-vm-0d738e3e",
+        "source": "qemu",
+        "level": "warn",
+        "message": "[#MS-U8AL7T] Bản QEMU này không hỗ trợ -vnc — tự động chuyển sang chế độ headless (-display none).",
+        "timestamp": "2026-12-28T14:10:11.963Z"
+      },
+      {
+        "id": "log_518bdeda-b21",
+        "vmId": "ms-vm-0d738e3e",
+        "source": "event",
+        "level": "info",
+        "message": "[#MS-U8AL7T] Đã khởi động (qemu-tcg, netdev=user-hostfwd, PID=3129).",
+        "timestamp": "2026-12-28T14:10:12.671Z"
+      },
+      {
+        "id": "log_5117949c-c55",
+        "vmId": "ms-vm-0d738e3e",
+        "source": "qemu",
+        "level": "error",
+        "message": "[#MS-U8AL7T] QEMU process exited unexpectedly.",
+        "timestamp": "2026-12-28T14:12:06.649Z"
+      },
+      {
+        "id": "log_1dd7860f-37c",
+        "vmId": "ms-vm-0d738e3e",
+        "source": "event",
+        "level": "warn",
+        "message": "[#MS-U8AL7T] Tự động phục hồi lần 1/3 sau 4s...",
+        "timestamp": "2026-12-28T14:12:06.652Z"
+      },
+      {
+        "id": "log_539e0169-b6e",
+        "vmId": "ms-vm-0d738e3e",
+        "source": "boot",
+        "level": "info",
+        "message": "[#MS-U8AL7T] Khởi động lại tự động...",
+        "timestamp": "2026-12-28T14:12:10.655Z"
+      },
+      {
+        "id": "log_de087ca5-13f",
+        "vmId": "ms-vm-0d738e3e",
+        "source": "qemu",
+        "level": "info",
+        "message": "[#MS-U8AL7T] QEMU=OK, TCG(NO KVM)=OK, KVM(optional)=NOT_PRESENT, Image=OK.",
+        "timestamp": "2026-12-28T14:12:11.022Z"
+      },
+      {
+        "id": "log_d0129b82-08a",
+        "vmId": "ms-vm-0d738e3e",
+        "source": "qemu",
+        "level": "warn",
+        "message": "qemu-system-x86_64: -vnc: invalid option",
+        "timestamp": "2026-12-28T14:12:11.045Z"
+      },
+      {
+        "id": "log_845b9449-836",
+        "vmId": "ms-vm-0d738e3e",
+        "source": "qemu",
+        "level": "warn",
+        "message": "[#MS-U8AL7T] Bản QEMU này không hỗ trợ -vnc — tự động chuyển sang chế độ headless (-display none).",
+        "timestamp": "2026-12-28T14:12:11.047Z"
+      },
+      {
+        "id": "log_153c3e3b-15c",
+        "vmId": "ms-vm-0d738e3e",
+        "source": "event",
+        "level": "info",
+        "message": "[#MS-U8AL7T] Đã khởi động (qemu-tcg, netdev=user-hostfwd, PID=3780).",
+        "timestamp": "2026-12-28T14:12:11.754Z"
+      },
+      {
+        "id": "log_52e4b281-d88",
+        "vmId": "ms-vm-0d738e3e",
+        "source": "qemu",
+        "level": "error",
+        "message": "[#MS-U8AL7T] QEMU process exited unexpectedly.",
+        "timestamp": "2026-12-28T14:22:23.205Z"
+      },
+      {
+        "id": "log_f8492778-41a",
+        "vmId": "ms-vm-0d738e3e",
+        "source": "event",
+        "level": "warn",
+        "message": "[#MS-U8AL7T] Tự động phục hồi lần 1/3 sau 4s...",
+        "timestamp": "2026-12-28T14:22:23.206Z"
+      },
+      {
+        "id": "log_c17eb0d5-8f0",
+        "vmId": "ms-vm-0d738e3e",
+        "source": "boot",
+        "level": "info",
+        "message": "[#MS-U8AL7T] Khởi động lại tự động...",
+        "timestamp": "2026-12-28T14:22:27.209Z"
+      },
+      {
+        "id": "log_b359f5dc-153",
+        "vmId": "ms-vm-0d738e3e",
+        "source": "qemu",
+        "level": "info",
+        "message": "[#MS-U8AL7T] QEMU=OK, TCG(NO KVM)=OK, KVM(optional)=NOT_PRESENT, Image=MISSING.",
+        "timestamp": "2026-12-28T14:22:27.591Z"
+      },
+      {
+        "id": "log_1b330e63-983",
+        "vmId": "ms-vm-0d738e3e",
+        "source": "qemu",
+        "level": "error",
+        "message": "[#MS-U8AL7T] [MS-VM-001] QEMU đã sẵn sàng nhưng chưa tìm thấy tệp image Android 15 AOSP (.img/.qcow2) trong thư mục images.",
+        "timestamp": "2026-12-28T14:22:27.599Z"
+      }
+    ],
+    "ms-vm-8d96279d": [
+      {
+        "id": "log_2c9f389c-139",
+        "vmId": "ms-vm-8d96279d",
+        "source": "event",
+        "level": "info",
+        "message": "[#MS-PE3NVR] Đã tạo máy ảo \"Moon Pixel Light\".",
+        "timestamp": "2026-12-28T14:10:24.348Z"
+      },
+      {
+        "id": "log_f347da9f-fe2",
+        "vmId": "ms-vm-8d96279d",
+        "source": "system",
+        "level": "info",
+        "message": "[#MS-PE3NVR] Cấu hình: 2 vCPU, 2048 MB RAM, 16 GB Disk · Pixel-style profile (1080×2400 @ 420dpi).",
+        "timestamp": "2026-12-28T14:10:24.348Z"
+      }
+    ],
+    "ms-vm-ce4249d0": [
+      {
+        "id": "log_f0252ea9-18a",
+        "vmId": "ms-vm-ce4249d0",
+        "source": "event",
+        "level": "info",
+        "message": "[#MS-DY7TCL] Đã tạo máy ảo \"Moon Pixel Light\".",
+        "timestamp": "2026-12-28T14:10:56.832Z"
+      },
+      {
+        "id": "log_735fbb48-da2",
+        "vmId": "ms-vm-ce4249d0",
+        "source": "system",
+        "level": "info",
+        "message": "[#MS-DY7TCL] Cấu hình: 2 vCPU, 2048 MB RAM, 16 GB Disk · Pixel-style profile (1080×2400 @ 420dpi).",
+        "timestamp": "2026-12-28T14:10:56.832Z"
+      }
+    ],
+    "ms-vm-bccb0bde": [
+      {
+        "id": "log_5d1bf913-1ac",
+        "vmId": "ms-vm-bccb0bde",
+        "source": "event",
+        "level": "info",
+        "message": "[#MS-DJ5ZZP] Đã tạo máy ảo \"Moon Pixel Nav\".",
+        "timestamp": "2026-12-28T14:12:22.605Z"
+      },
+      {
+        "id": "log_539f8b79-483",
+        "vmId": "ms-vm-bccb0bde",
+        "source": "system",
+        "level": "info",
+        "message": "[#MS-DJ5ZZP] Cấu hình: 2 vCPU, 2048 MB RAM, 16 GB Disk · Pixel-style profile (1080×2400 @ 420dpi).",
+        "timestamp": "2026-12-28T14:12:22.605Z"
       }
     ]
   },
@@ -1029,6 +2020,26 @@
   "abuseIncidents": [],
   "appeals": [],
   "adminAuditLogs": [
+    {
+      "id": "aud_639f6570-4b6",
+      "timestamp": "2026-12-28T14:06:01.916Z",
+      "actorId": "usr_admin_ea249988",
+      "actorUsername": "MoonAdmin",
+      "action": "qemu_setup.download_image",
+      "targetType": "system",
+      "targetId": "android-15-image",
+      "detail": "Quản trị viên kích hoạt tải Android 15 AOSP image chính thức từ Google SDK repository."
+    },
+    {
+      "id": "aud_97ea17d2-261",
+      "timestamp": "2026-12-28T14:05:54.861Z",
+      "actorId": "usr_admin_ea249988",
+      "actorUsername": "MoonAdmin",
+      "action": "qemu_setup.download_image",
+      "targetType": "system",
+      "targetId": "android-15-image",
+      "detail": "Quản trị viên kích hoạt tải Android 15 AOSP image chính thức từ Google SDK repository."
+    },
     {
       "id": "aud_5ef97916-699",
       "timestamp": "2026-12-27T15:07:42.234Z",
@@ -1108,5 +2119,5 @@
     ]
   },
   "ticketCounter": 1000,
-  "vmCounter": 4
+  "vmCounter": 15
 }

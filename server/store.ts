@@ -38,6 +38,8 @@ export interface StoredUser {
   email: string | null;
   emailNormalized: string | null;
   emailVerified: boolean;
+  emailVerifiedAt?: string | null;
+  firebaseUid?: string | null;
   displayName: string;
   username: string;
   usernameNormalized: string;
@@ -413,6 +415,7 @@ class PersistentStore {
       id: user.id,
       email: user.email,
       emailVerified: user.emailVerified,
+      emailVerifiedAt: user.emailVerifiedAt || null,
       accountType,
       displayName: user.displayName,
       username: user.username,
@@ -426,7 +429,10 @@ class PersistentStore {
       maxRamMbPerVm: user.maxRamMbPerVm,
       createdAt: user.createdAt,
       guestExpiresAt: user.guestExpiresAt,
-      guestDaysRemaining: user.email ? null : computeGuestDaysRemaining(user.guestExpiresAt),
+      guestDaysRemaining:
+        user.emailVerified || user.role === 'admin'
+          ? null
+          : computeGuestDaysRemaining(user.guestExpiresAt),
       notificationPrefs: { ...DEFAULT_PREFS, ...user.notificationPrefs },
       preferences: { ...DEFAULT_USER_PREFERENCES, ...user.preferences },
       onboarding: { ...DEFAULT_ONBOARDING, ...user.onboarding },

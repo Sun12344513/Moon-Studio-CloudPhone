@@ -1,0 +1,97 @@
+{
+  "id": "ms-vm-8d96279d",
+  "displayId": "#MS-PE3NVR",
+  "ownerId": "usr_fc9bbfa6-ff7",
+  "ownerUsername": "thmchk023870",
+  "name": "Moon Pixel Light",
+  "androidVersion": "Android 15 (AOSP)",
+  "deviceProfile": "Pixel-style profile (1080×2400 @ 420dpi)",
+  "imageSourceLabel": "android-15-system.img",
+  "cpuCores": 2,
+  "ramMb": 2048,
+  "diskGb": 16,
+  "status": "stopped",
+  "autoRestart": true,
+  "adbPort": 5564,
+  "vncPort": 5905,
+  "wsStreamPath": "/ws/vm/ms-vm-8d96279d",
+  "pid": null,
+  "startedAt": null,
+  "uptimeSeconds": 0,
+  "lastError": null,
+  "lastErrorCode": null,
+  "cpuUsagePercent": null,
+  "ramUsageMb": null,
+  "createdAt": "2026-12-28T14:10:24.347Z",
+  "updatedAt": "2026-12-28T14:10:24.347Z",
+  "autoInstallApk": false,
+  "storageUsedBytes": 0,
+  "runtimeMode": "qemu-tcg",
+  "runtimeNotice": null,
+  "sensors": {
+    "rotation": "portrait",
+    "accelX": 0,
+    "accelY": 9.8,
+    "accelZ": 0,
+    "orientationAzimuth": 0,
+    "orientationPitch": 0,
+    "orientationRoll": 0,
+    "lastShakeAt": null,
+    "lastVibrateAt": null
+  },
+  "network": {
+    "enabled": false,
+    "currentProxyId": null,
+    "currentIp": null,
+    "currentPort": null,
+    "currentProtocol": null,
+    "currentCountry": null,
+    "currentProvider": null,
+    "status": "Unassigned",
+    "latencyMs": null,
+    "latencyThresholdMs": 1500,
+    "lastCheckedAt": null,
+    "lastErrorCode": null,
+    "lastErrorDetail": null,
+    "consecutiveFailures": 0,
+    "userKeptCurrent": false,
+    "keepCurrentReason": null,
+    "outboundVerified": false,
+    "outboundIp": null,
+    "lastAlertSentAt": null,
+    "fallbackToHostBlocked": true,
+    "internetMayBeBlocked": false,
+    "expiresAt": null,
+    "appliedConfigPath": null
+  },
+  "rootPolicy": {
+    "mode": "off",
+    "supportedByImage": false,
+    "supportNote": "Cần kiểm tra image AOSP userdebug/Magisk để xác nhận khả năng su binary.",
+    "apps": [
+      {
+        "packageName": "com.termux",
+        "appLabel": "Termux",
+        "allowed": false,
+        "updatedAt": "2026-12-28T14:10:24.347Z",
+        "updatedBy": "thmchk023870"
+      },
+      {
+        "packageName": "com.topjohnwu.magisk",
+        "appLabel": "Manager Utility",
+        "allowed": false,
+        "updatedAt": "2026-12-28T14:10:24.347Z",
+        "updatedBy": "thmchk023870"
+      }
+    ],
+    "history": [
+      {
+        "id": "rh_3d1e7758",
+        "action": "mode_change",
+        "detail": "[#MS-PE3NVR] Khởi tạo máy ảo với chế độ Root OFF.",
+        "timestamp": "2026-12-28T14:10:24.347Z",
+        "actor": "thmchk023870"
+      }
+    ]
+  }
+}

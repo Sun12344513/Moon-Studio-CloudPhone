@@ -244,7 +244,12 @@ export function sweepExpiredGuests(): number {
   const now = Date.now();
   const expiredIds = new Set<string>();
   for (const user of store.db.users) {
-    if (!user.email && user.guestExpiresAt && Date.parse(user.guestExpiresAt) <= now) {
+    if (
+      user.role !== 'admin' &&
+      !user.emailVerified &&
+      user.guestExpiresAt &&
+      Date.parse(user.guestExpiresAt) <= now
+    ) {
       expiredIds.add(user.id);
     }
   }
@@ -256,6 +261,12 @@ export function sweepExpiredGuests(): number {
   store.db.vms = store.db.vms.filter((v) => !expiredIds.has(v.ownerId));
   for (const vmId of removedVmIds) {
     delete store.db.logsByVm[vmId];
+    try {
+      const vmDir = store.getVmRootDir(vmId);
+      if (fs.existsSync(vmDir)) fs.rmSync(vmDir, { recursive: true, force: true });
+    } catch {
+      // non-fatal cleanup
+    }
   }
   store.db.notifications = store.db.notifications.filter((n) => !expiredIds.has(n.userId));
   store.scheduleSave();

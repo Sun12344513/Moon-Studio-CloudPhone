@@ -2,5 +2,7 @@
   "autoAttempted": true,
   "lastPhase": "Waiting for Android Image",
   "lastError": null,
-  "qemuSha256": "31399af8d874176f104679c6aae8c8741bcd86283dbc8de1fce8a140f67f1448"
+  "qemuSha256": "31399af8d874176f104679c6aae8c8741bcd86283dbc8de1fce8a140f67f1448",
+  "imageSha256": "6dd7de33e63ef105cf2fabea6badda1dbe7665c96d8908e5f6e1407e63ff4556",
+  "lastVerifiedAt": "2026-12-28T14:09:48.127Z"
 }

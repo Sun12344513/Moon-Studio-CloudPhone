@@ -100,7 +100,12 @@ export function DashboardView({
     user.accountType === 'gmail_verified'
       ? tr('Gmail đã xác minh', 'Verified Gmail')
       : user.accountType === 'gmail_unverified'
-        ? tr('Gmail chưa xác minh', 'Unverified Gmail')
+        ? user.role === 'admin'
+          ? tr('Gmail chưa xác minh', 'Unverified Gmail')
+          : tr(
+              `Gmail chưa xác minh (${user.guestDaysRemaining ?? 30} ngày còn lại)`,
+              `Unverified Gmail (${user.guestDaysRemaining ?? 30} days left)`,
+            )
         : tr(
             `Tài khoản khách (${user.guestDaysRemaining ?? 30} ngày còn lại)`,
             `Guest account (${user.guestDaysRemaining ?? 30} days left)`,
@@ -162,20 +167,32 @@ export function DashboardView({
       </div>
 
       {/* Guest / Host Runtime Notices */}
-      {user.accountType === 'guest' && (
-        <div className="flex flex-col gap-3 rounded-[20px] bg-[#FFFBEB] px-5 py-4 text-sm text-[#92400E] sm:flex-row sm:items-center sm:justify-between">
+      {user.role !== 'admin' && !user.emailVerified && user.guestDaysRemaining !== null && (
+        <div className="flex flex-col gap-3 rounded-[20px] bg-[#FFFBEB] px-5 py-4 text-sm text-[#92400E] dark:bg-amber-950/35 dark:text-amber-200 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-start gap-2.5">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
             <span>
-              {lang === 'en' ? (
+              {user.accountType === 'gmail_unverified' ? (
+                lang === 'en' ? (
+                  <>
+                    Your email <strong className="break-all">{user.email}</strong> is not verified yet. It behaves like a guest account — verify within{' '}
+                    <strong className="tabular-nums">{user.guestDaysRemaining} days</strong> in Settings to avoid automatic deletion.
+                  </>
+                ) : (
+                  <>
+                    Email <strong className="break-all">{user.email}</strong> chưa được xác thực và đang tính như tài khoản khách. Hãy xác thực trong vòng{' '}
+                    <strong className="tabular-nums">{user.guestDaysRemaining} ngày</strong> để tránh tự động xóa tài khoản và máy ảo.
+                  </>
+                )
+              ) : lang === 'en' ? (
                 <>
-                  You are using a guest account. Link a Gmail before{' '}
-                  <strong className="tabular-nums">{user.guestDaysRemaining ?? 30} days</strong> expire to avoid automatic deletion of your account and virtual devices.
+                  You are using a guest account. Verify &amp; link a Gmail before{' '}
+                  <strong className="tabular-nums">{user.guestDaysRemaining} days</strong> expire to avoid automatic deletion of your account and virtual devices.
                 </>
               ) : (
                 <>
-                  Bạn đang dùng tài khoản khách. Liên kết Gmail trước khi hết{' '}
-                  <strong className="tabular-nums">{user.guestDaysRemaining ?? 30} ngày</strong> để tránh tự động xóa tài khoản và máy ảo.
+                  Bạn đang dùng tài khoản khách. Xác thực &amp; liên kết Gmail trước khi hết{' '}
+                  <strong className="tabular-nums">{user.guestDaysRemaining} ngày</strong> để tránh tự động xóa tài khoản và máy ảo.
                 </>
               )}
             </span>
@@ -183,9 +200,11 @@ export function DashboardView({
           <button
             type="button"
             onClick={onGoSettings}
-            className="whitespace-nowrap shrink-0 text-xs font-semibold text-[#92400E] underline underline-offset-2"
+            className="whitespace-nowrap shrink-0 text-xs font-semibold text-[#92400E] underline underline-offset-2 dark:text-amber-200"
           >
-            {tr('Liên kết Gmail', 'Link Gmail')}
+            {user.accountType === 'gmail_unverified'
+              ? tr('Xác thực email', 'Verify email')
+              : tr('Liên kết Gmail', 'Link Gmail')}
           </button>
         </div>
       )}

@@ -752,7 +752,7 @@ export function VmStreamPane({
       onPointerCancel={handlePointerUp}
       onWheel={handleWheelPinch}
       style={{ touchAction: 'none' }}
-      className={`relative flex select-none flex-col items-center justify-between overflow-hidden rounded-[26px] bg-[#0F172A] px-4 py-5 text-center text-white cursor-crosshair outline-none ${
+      className={`relative flex select-none flex-col items-center justify-center overflow-hidden rounded-[26px] bg-[#0F172A] px-4 py-5 text-center text-white cursor-crosshair outline-none ${
         screenFocused ? 'ring-2 ring-[#0A66FF]' : ''
       } ${
         inFullscreenStage
@@ -801,8 +801,14 @@ export function VmStreamPane({
         />
       )}
 
-      {/* Camera punch hole */}
-      <div className="relative z-10 h-2.5 w-2.5 shrink-0 rounded-full bg-black/80 ring-1 ring-white/15" />
+      {/* Camera punch hole (only on placeholder surface so live Android UI stays unobstructed) */}
+      {!(
+        vm.status === 'running' &&
+        ((effectiveMode === 'mjpeg' && mjpegLoaded) ||
+          (effectiveMode === 'jpg' && Boolean(jpgUrl)))
+      ) && (
+        <div className="pointer-events-none absolute left-1/2 top-3.5 z-10 h-2.5 w-2.5 -translate-x-1/2 rounded-full bg-black/80 ring-1 ring-white/15" />
+      )}
 
       {/* Multi-touch active rings */}
       {visiblePointers.map((p) => (
@@ -914,18 +920,15 @@ export function VmStreamPane({
           )}
         </div>
       )}
-
-      {/* Navigation pill */}
-      <div className="relative z-10 h-1 w-20 shrink-0 rounded-full bg-white/30" />
     </div>
   );
 
-  const renderNavControls = (darkSurface: boolean) => {
-    const btnClass = darkSurface
-      ? 'inline-flex items-center gap-1 rounded-full bg-white/12 px-3 py-1.5 text-xs font-medium text-white hover:bg-white/20 active:bg-white/25'
+  const renderNavControls = (inFullscreen: boolean) => {
+    const btnClass = inFullscreen
+      ? 'inline-flex shrink-0 items-center gap-1 rounded-full bg-white px-2.5 py-1.5 text-[11px] font-medium text-[#111827] shadow-[0_1px_4px_rgba(17,24,39,0.08)] hover:bg-[#E5E7EB] sm:px-3.5 sm:py-2 sm:text-xs dark:bg-white/12 dark:text-white dark:shadow-none dark:hover:bg-white/20 dark:active:bg-white/25'
       : 'inline-flex items-center gap-1.5 rounded-full bg-[#F3F4F6] px-3.5 py-2 text-xs font-medium text-[#111827] hover:bg-[#E5E7EB] dark:bg-white/10 dark:text-slate-100 dark:hover:bg-white/15';
-    const iconBtnClass = darkSurface
-      ? 'rounded-full bg-white/12 p-1.5 text-white hover:bg-white/20 active:bg-white/25'
+    const iconBtnClass = inFullscreen
+      ? 'shrink-0 rounded-full bg-white p-1.5 text-[#111827] shadow-[0_1px_4px_rgba(17,24,39,0.08)] hover:bg-[#E5E7EB] sm:p-2 dark:bg-white/12 dark:text-white dark:shadow-none dark:hover:bg-white/20 dark:active:bg-white/25'
       : 'rounded-full bg-[#F3F4F6] p-2 text-[#111827] hover:bg-[#E5E7EB] dark:bg-white/10 dark:text-slate-100';
     return (
       <>
@@ -983,7 +986,7 @@ export function VmStreamPane({
 
   return (
     <div ref={containerRef} className="grid min-w-0 max-w-full gap-6 lg:grid-cols-12">
-      {/* Dedicated Mobile-First Fullscreen Stage (100dvh, safe-area aware, zero clipping on iOS/Android/Desktop) */}
+      {/* Dedicated Mobile-First Fullscreen Stage (100dvh, safe-area aware, follows Light/Dark theme) */}
       {fullscreen && (
         <div
           ref={fsStageRef}
@@ -991,13 +994,13 @@ export function VmStreamPane({
           role="dialog"
           aria-modal="true"
           aria-label={tr(`Toàn màn hình ${vm.name}`, `Fullscreen ${vm.name}`)}
-          className="fixed inset-0 z-[9999] flex h-[100dvh] w-[100dvw] flex-col items-center justify-between overflow-hidden bg-[#090D16] px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))] text-white"
+          className="fixed inset-0 z-[9999] flex h-[100dvh] w-[100dvw] flex-col items-center justify-between overflow-hidden bg-[#F5F5F7] px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))] text-[#111827] dark:bg-[#090D16] dark:text-white"
         >
           <div className="relative z-20 flex w-full shrink-0 items-center justify-between gap-2 pb-1">
-            <div className="flex min-w-0 items-center gap-2 text-xs text-white/80">
-              <span className="truncate font-mono font-semibold text-white">{vm.displayId}</span>
+            <div className="flex min-w-0 items-center gap-2 text-xs text-[#6B7280] dark:text-white/80">
+              <span className="truncate font-mono font-semibold text-[#111827] dark:text-white">{vm.displayId}</span>
               <span aria-hidden="true">·</span>
-              <span className="shrink-0 font-mono text-[#60A5FA]">
+              <span className="shrink-0 font-mono text-[#0A66FF] dark:text-[#60A5FA]">
                 {effectiveMode.toUpperCase()} {clampFps(targetFps)}fps
               </span>
             </div>
@@ -1006,7 +1009,7 @@ export function VmStreamPane({
                 type="button"
                 aria-label={tr('Xoay màn hình', 'Rotate screen')}
                 onClick={() => triggerRotation(isLandscape ? 'portrait' : 'landscape')}
-                className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-white/12 text-white hover:bg-white/20"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-white text-[#111827] shadow-[0_1px_4px_rgba(17,24,39,0.08)] hover:bg-[#E5E7EB] dark:bg-white/12 dark:text-white dark:shadow-none dark:hover:bg-white/20"
               >
                 <RotateCw className="h-4 w-4" />
               </button>
@@ -1014,7 +1017,7 @@ export function VmStreamPane({
                 type="button"
                 aria-label={tr('Thoát toàn màn hình', 'Exit fullscreen')}
                 onClick={() => void toggleFullscreen()}
-                className="inline-flex h-9 items-center gap-1.5 rounded-full bg-white/15 px-3 text-xs font-medium text-white hover:bg-white/25"
+                className="inline-flex h-9 items-center gap-1.5 rounded-full bg-white px-3 text-xs font-medium text-[#111827] shadow-[0_1px_4px_rgba(17,24,39,0.08)] hover:bg-[#E5E7EB] dark:bg-white/15 dark:text-white dark:shadow-none dark:hover:bg-white/25"
               >
                 <Minimize2 className="h-4 w-4" />
                 <span>{tr('Thoát', 'Exit')}</span>
@@ -1030,7 +1033,7 @@ export function VmStreamPane({
                   ? 'min(100%, 960px, calc((100dvh - 10.5rem) * 17.5 / 9))'
                   : 'min(100%, calc((100dvh - 10.5rem) * 9 / 17.5))',
               }}
-              className={`${shaking ? 'animate-moon-shake' : ''} flex max-h-full max-w-full items-center justify-center rounded-[32px] bg-[#05080F] p-1.5 shadow-[0_24px_60px_rgba(0,0,0,0.65)] ring-1 ring-white/15`}
+              className={`${shaking ? 'animate-moon-shake' : ''} flex max-h-full max-w-full items-center justify-center rounded-[32px] bg-[#111827] p-1.5 shadow-[0_24px_56px_rgba(17,24,39,0.22)] ring-1 ring-black/10 dark:bg-[#05080F] dark:shadow-[0_24px_60px_rgba(0,0,0,0.65)] dark:ring-white/15`}
             >
               {renderScreenSurface(true)}
             </div>
@@ -1038,7 +1041,7 @@ export function VmStreamPane({
 
           <div
             data-testid="phone-fullscreen-nav"
-            className="relative z-20 flex w-full shrink-0 flex-wrap items-center justify-center gap-1.5 pt-2"
+            className="relative z-20 flex w-full shrink-0 items-center justify-center gap-1 overflow-x-auto pt-2 sm:gap-2"
           >
             {renderNavControls(true)}
           </div>

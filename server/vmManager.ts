@@ -47,6 +47,29 @@ export class VmManager {
   private activeNetdevModes = new Map<string, QemuNetdevMode>();
   private activeQmpSockets = new Map<string, string>();
   private autoProvisionInFlight = false;
+  private static readonly PENDING_ADMIN_OWNER_ID = '__pending_admin__';
+
+  public claimPendingDefaultVms(ownerId: string, ownerUsername: string): number {
+    let claimed = 0;
+    for (const vm of store.db.vms) {
+      if (vm.ownerId === VmManager.PENDING_ADMIN_OWNER_ID) {
+        vm.ownerId = ownerId;
+        vm.ownerUsername = ownerUsername;
+        claimed += 1;
+        this.emitVm(vm);
+        this.appendLog(
+          vm.id,
+          'event',
+          'info',
+          `[${vm.displayId}] Đã bàn giao CloudPhone mặc định cho tài khoản quản trị @${ownerUsername}.`,
+        );
+      }
+    }
+    if (claimed > 0) {
+      store.saveNow();
+    }
+    return claimed;
+  }
 
   public async ensureDefaultVmReady(): Promise<void> {
     const enabled = (process.env.AUTO_PROVISION_DEFAULT_VM ?? 'true').trim().toLowerCase();
@@ -64,10 +87,9 @@ export class VmManager {
       if (!targetVm) {
         const owner =
           store.db.users.find((u) => u.role === 'admin') || store.db.users[0];
-        if (!owner) return;
         targetVm = this.createVm({
-          ownerId: owner.id,
-          ownerUsername: owner.username,
+          ownerId: owner?.id ?? VmManager.PENDING_ADMIN_OWNER_ID,
+          ownerUsername: owner?.username ?? 'MoonAdmin',
           name: 'Moon Pixel 01',
           cpuCores: 2,
           ramMb: 2048,
@@ -78,7 +100,9 @@ export class VmManager {
           targetVm.id,
           'event',
           'info',
-          `[${targetVm.displayId}] Tự động tạo CloudPhone mặc định khi runtime sẵn sàng.`,
+          owner
+            ? `[${targetVm.displayId}] Tự động tạo CloudPhone mặc định khi runtime sẵn sàng.`
+            : `[${targetVm.displayId}] Tự động tạo và khởi động sẵn CloudPhone mặc định (sẽ tự bàn giao khi thiết lập tài khoản Admin).`,
         );
       }
 
@@ -282,22 +306,78 @@ export class VmManager {
     }
   }
 
+  public parseVmLogLine(vmId: string, line: string, index: number): LogEntry | null {
+    const m = /^\[([^\]]+)\]\s+\[([A-Z]+)\]\s+\[([A-Z]+)\]\s+(.*)$/.exec(line);
+    if (!m) return null;
+    const rawSource = m[2].toLowerCase() as LogSource;
+    const rawLevel = m[3].toLowerCase() as LogLevel;
+    const validSources = new Set<LogSource>(['qemu', 'logcat', 'system', 'boot', 'app', 'event', 'sensor', 'network']);
+    const validLevels = new Set<LogLevel>(['info', 'warn', 'error', 'debug']);
+    if (!validSources.has(rawSource) || !validLevels.has(rawLevel)) return null;
+    return {
+      id: `log_file_${vmId}_${index}`,
+      vmId,
+      timestamp: m[1],
+      source: rawSource,
+      level: rawLevel,
+      message: m[4],
+    };
+  }
+
+  public getVmLogs(vmId: string): LogEntry[] {
+    // Verify VM exists and strictly scope reads to that single VM's isolated log file
+    const vmExists = store.db.vms.some((v) => v.id === vmId);
+    if (!vmExists) return [];
+    try {
+      const logFile = path.join(store.getVmRootDir(vmId), 'logs', 'vm.log');
+      if (fs.existsSync(logFile)) {
+        const lines = fs
+          .readFileSync(logFile, 'utf8')
+          .split(/\r?\n/)
+          .filter((l) => l.trim().length > 0);
+        const parsed: LogEntry[] = [];
+        for (let i = 0; i < lines.length; i++) {
+          const entry = this.parseVmLogLine(vmId, lines[i], i);
+          if (entry && entry.vmId === vmId) parsed.push(entry);
+        }
+        if (parsed.length > 0) return parsed;
+      }
+    } catch {
+      // Fallback to in-memory strictly filtered list below
+    }
+    return (store.db.logsByVm[vmId] || []).filter((l) => l.vmId === vmId);
+  }
+
+  public readVmLogFileText(vmId: string): string {
+    const logs = this.getVmLogs(vmId);
+    return logs
+      .map((l) => `[${l.timestamp}] [${l.source.toUpperCase()}] [${l.level.toUpperCase()}] ${l.message}`)
+      .join('\n');
+  }
+
   public appendLog(vmId: string, source: LogSource, level: LogLevel, message: string): LogEntry {
+    const vmExists = store.db.vms.some((v) => v.id === vmId);
     const entry: LogEntry = {
       id: `log_${crypto.randomUUID().slice(0, 12)}`,
       vmId,
       source,
       level,
-      message,
+      message: message.replace(/\r?\n/g, ' '),
       timestamp: new Date().toISOString(),
     };
+    if (!vmExists) {
+      return entry;
+    }
     if (!store.db.logsByVm[vmId]) {
       store.db.logsByVm[vmId] = [];
     }
     const list = store.db.logsByVm[vmId];
     list.push(entry);
     if (list.length > MAX_LOGS_PER_VM) {
-      store.db.logsByVm[vmId] = list.slice(list.length - MAX_LOGS_PER_VM);
+      // Keep the earliest 10 creation records pinned in memory as well as the newest entries
+      const head = list.slice(0, 10);
+      const tail = list.slice(list.length - (MAX_LOGS_PER_VM - 10));
+      store.db.logsByVm[vmId] = [...head, ...tail];
     }
 
     try {
@@ -306,7 +386,7 @@ export class VmManager {
       if (!fs.existsSync(logDir)) fs.mkdirSync(logDir, { recursive: true });
       fs.appendFileSync(
         path.join(logDir, 'vm.log'),
-        `[${entry.timestamp}] [${source.toUpperCase()}] [${level.toUpperCase()}] ${message}\n`,
+        `[${entry.timestamp}] [${source.toUpperCase()}] [${level.toUpperCase()}] ${entry.message}\n`,
         'utf8',
       );
     } catch {
@@ -420,12 +500,29 @@ export class VmManager {
     );
 
     store.db.vms.unshift(vm);
-    this.appendLog(vm.id, 'event', 'info', `[${displayId}] Đã tạo máy ảo "${vm.name}".`);
+    this.appendLog(
+      vm.id,
+      'event',
+      'info',
+      `[${displayId}] Đã tạo máy ảo "${vm.name}" (chủ sở hữu: @${vm.ownerUsername}).`,
+    );
     this.appendLog(
       vm.id,
       'system',
       'info',
       `[${displayId}] Cấu hình: ${vm.cpuCores} vCPU, ${vm.ramMb} MB RAM, ${vm.diskGb} GB Disk · ${vm.deviceProfile}.`,
+    );
+    this.appendLog(
+      vm.id,
+      'system',
+      'info',
+      `[${displayId}] Đã khởi tạo vùng lưu trữ và tệp nhật ký riêng biệt cho máy ${displayId}.`,
+    );
+    this.appendLog(
+      vm.id,
+      'system',
+      'info',
+      `[${displayId}] Image gắn kết: ${vm.imageSourceLabel} · Runtime dự kiến: ${vm.runtimeMode}.`,
     );
 
     store.pushNotification(
@@ -637,6 +734,7 @@ export class VmManager {
           biosDir,
           enableVnc,
           qmpSocketPath: enableQmp ? qmpSocketPath : null,
+          serialLogPath: path.join(vmRoot, 'kernel-serial.log'),
         });
         const resolvedBin = resolveRuntimeBinary(activePlan.binary!);
         const child = spawn(resolvedBin, activePlan.args, {

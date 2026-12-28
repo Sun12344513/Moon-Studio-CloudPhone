@@ -20,6 +20,7 @@ import {
 import { apiRequest, setAuthToken } from '../lib/api';
 import { useLanguage } from '../lib/i18n';
 import { BrandLogo, MoonWordmark } from './BrandLogo';
+import { EmailVerificationPanel } from './EmailVerificationPanel';
 
 export type AuthMode = 'login' | 'register' | 'forgot' | 'admin-claim' | 'appeal';
 
@@ -65,6 +66,9 @@ export function AuthScreen({
   }>({ checking: false, available: null });
   const [regPassword, setRegPassword] = useState('');
   const [regConfirm, setRegConfirm] = useState('');
+  const [verifiedFirebaseToken, setVerifiedFirebaseToken] = useState<string | null>(null);
+  const [verifiedEmail, setVerifiedEmail] = useState<string | null>(null);
+  const [skippedVerification, setSkippedVerification] = useState(false);
 
   // Forgot password
   const [forgotEmail, setForgotEmail] = useState('');
@@ -314,6 +318,11 @@ export function AuthScreen({
       }
       setLoading(true);
       try {
+        const cleanRegEmail = regEmail.trim().toLowerCase();
+        const matchingVerifiedToken =
+          !isGuest && verifiedFirebaseToken && verifiedEmail === cleanRegEmail
+            ? verifiedFirebaseToken
+            : undefined;
         const res = await apiRequest<{ user: PublicUser; token: string }>('/api/auth/register', {
           method: 'POST',
           body: JSON.stringify({
@@ -323,6 +332,7 @@ export function AuthScreen({
             username: username.trim(),
             password: regPassword,
             confirmPassword: regConfirm,
+            firebaseIdToken: matchingVerifiedToken,
           }),
         });
         setAuthToken(res.token);
@@ -643,7 +653,12 @@ export function AuthScreen({
                         type="email"
                         disabled={isGuest}
                         value={regEmail}
-                        onChange={(e) => setRegEmail(e.target.value)}
+                        onChange={(e) => {
+                          setRegEmail(e.target.value);
+                          setVerifiedFirebaseToken(null);
+                          setVerifiedEmail(null);
+                          setSkippedVerification(false);
+                        }}
                         placeholder={tr('ten@gmail.com', 'name@gmail.com')}
                         className="mt-1.5 w-full rounded-xl border border-black/[0.12] bg-[#FAFAFB] px-3.5 py-2.5 text-sm text-[#111827] focus:border-[#0A66FF] focus:bg-white focus:outline-none dark:border-white/15 dark:bg-white/[0.06] dark:text-white dark:focus:bg-white/[0.1] disabled:opacity-50"
                       />
@@ -654,7 +669,12 @@ export function AuthScreen({
                         checked={isGuest}
                         onChange={(e) => {
                           setIsGuest(e.target.checked);
-                          if (e.target.checked) setRegEmail('');
+                          if (e.target.checked) {
+                            setRegEmail('');
+                            setVerifiedFirebaseToken(null);
+                            setVerifiedEmail(null);
+                            setSkippedVerification(false);
+                          }
                           setError(null);
                         }}
                         className="mt-0.5 h-4 w-4 accent-[#0A66FF]"
@@ -694,21 +714,59 @@ export function AuthScreen({
                         </div>
                       </div>
                     ) : (
-                      <div className="rounded-2xl bg-[#F5F5F7] p-4 text-sm text-[#374151] dark:bg-white/[0.05] dark:text-slate-300">
-                        <p className="font-medium text-[#111827] dark:text-white">
-                          {tr('Trạng thái xác thực email', 'Email verification status')}
-                        </p>
-                        <p className="mt-1.5 text-xs leading-relaxed text-[#4B5563] dark:text-slate-400">
-                          {capabilities?.firebaseConfigured
-                            ? tr(
-                                `Firebase Authentication đã sẵn sàng. Sau khi tạo tài khoản, hãy xác minh địa chỉ ${regEmail}.`,
-                                `Firebase Authentication is ready. After signing up, please verify ${regEmail}.`,
-                              )
-                            : tr(
-                                `Máy chủ hiện chưa cấu hình Firebase Authentication hoặc SMTP. Tài khoản với email ${regEmail} vẫn được tạo bình thường và hiển thị rõ trạng thái "Email chưa được xác minh".`,
-                                `Firebase Authentication or SMTP is not configured on this server. Your account for ${regEmail} will still be created and clearly labeled "Email not verified".`,
+                      <div className="space-y-3">
+                        <EmailVerificationPanel
+                          mode="register"
+                          email={regEmail}
+                          password={regPassword || undefined}
+                          verifiedEmail={verifiedEmail}
+                          onEmailChange={(val) => {
+                            setRegEmail(val);
+                            setVerifiedFirebaseToken(null);
+                            setVerifiedEmail(null);
+                            setSkippedVerification(false);
+                          }}
+                          onVerified={(payload) => {
+                            setRegEmail(payload.email);
+                            setVerifiedEmail(payload.email);
+                            setVerifiedFirebaseToken(payload.idToken);
+                            setSkippedVerification(false);
+                          }}
+                        />
+
+                        {verifiedEmail !== regEmail.trim().toLowerCase() && (
+                          <div className="space-y-2 rounded-2xl bg-[#FFFBEB] p-3.5 text-xs text-[#92400E] dark:bg-amber-950/35 dark:text-amber-200">
+                            <p className="leading-relaxed">
+                              {tr(
+                                'Nếu bỏ qua bước này, tài khoản vẫn được tạo nhưng sẽ hoạt động như tài khoản khách và tự động xóa sau 30 ngày nếu chưa xác thực trong Cài đặt → Bảo mật.',
+                                'If you skip this step, your account will still be created as a guest-like account and automatically deleted after 30 days unless verified under Settings → Security.',
                               )}
-                        </p>
+                            </p>
+                            <button
+                              type="button"
+                              data-testid="skip-verification-btn"
+                              onClick={() => {
+                                setSkippedVerification(true);
+                                goStep(3);
+                              }}
+                              className="inline-flex items-center rounded-full border border-amber-700/25 bg-white px-3.5 py-1.5 text-[11px] font-semibold text-[#92400E] hover:bg-amber-50 dark:border-amber-300/30 dark:bg-amber-900/40 dark:text-amber-100"
+                            >
+                              {tr(
+                                'Bỏ qua tạm thời (xác thực sau trong Cài đặt)',
+                                'Skip for now (verify later in Settings)',
+                              )}
+                            </button>
+                          </div>
+                        )}
+
+                        {skippedVerification && !verifiedFirebaseToken && (
+                          <p className="text-[11px] text-[#6B7280] dark:text-slate-400">
+                            {tr(
+                              'Đã chọn xác thực sau — tài khoản sẽ có thời hạn 30 ngày cho tới khi hoàn tất xác thực.',
+                              'Deferred verification selected — account has a 30-day retention window until verified.',
+                            )}
+                          </p>
+                        )}
                       </div>
                     )}
                   </div>

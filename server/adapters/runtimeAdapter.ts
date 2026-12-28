@@ -12,6 +12,7 @@ export interface QemuLaunchOptions {
   biosDir?: string | null;
   enableVnc?: boolean;
   qmpSocketPath?: string | null;
+  serialLogPath?: string | null;
 }
 
 export interface QemuLaunchPlan {
@@ -262,17 +263,30 @@ export function buildQemuLaunchPlan(
   }
 
   if (artifacts.kernelPath && artifacts.ramdiskPath) {
+    if (caps.qemuX86Available) {
+      args.push('-machine', 'q35');
+    }
     args.push(
       '-kernel', artifacts.kernelPath,
       '-initrd', artifacts.ramdiskPath,
-      '-append', 'console=ttyS0 androidboot.hardware=ranchu androidboot.selinux=permissive',
+      '-append', 'console=tty0 console=ttyS0 androidboot.hardware=ranchu androidboot.selinux=permissive',
     );
+  }
+
+  if (options?.serialLogPath) {
+    args.push('-serial', `file:${options.serialLogPath}`);
   }
 
   if (useKvm) {
     args.push('-accel', 'kvm', '-cpu', 'host');
   } else {
     args.push('-accel', 'tcg,thread=multi', '-cpu', caps.qemuX86Available ? 'max' : 'cortex-a72');
+  }
+
+  if (caps.qemuX86Available) {
+    args.push('-vga', 'virtio');
+  } else {
+    args.push('-device', 'virtio-gpu-pci');
   }
 
   args.push('-display', 'none');
@@ -303,6 +317,12 @@ export function buildQemuLaunchPlan(
   if (!artifacts.isIsoOrQcow2 && !artifacts.hasBootSector && (!artifacts.kernelPath || !artifacts.ramdiskPath)) {
     reason +=
       ' Lưu ý: tệp image raw này thiếu bootloader và thiếu kernel-ranchu/ramdisk.img đi kèm — SeaBIOS có thể dừng ở "Booting from Hard Disk...". Hãy dùng image bootable (.iso/.qcow2 Android-x86/BlissOS) hoặc đặt đầy đủ kernel-ranchu + ramdisk.img cùng thư mục image.';
+  } else if (artifacts.kernelPath && path.basename(artifacts.kernelPath).includes('ranchu')) {
+    reason +=
+      ' Lưu ý: Android 15 SDK image (kernel-ranchu) được Google thiết kế cho binary Android Emulator tùy biến (goldfish/ranchu pipes, super partition, SwiftShader GPU). Nếu QEMU thuần dừng sau bước "Booting the kernel", hãy xem kernel-serial.log hoặc dùng image bootable Android-x86/BlissOS (.iso/.qcow2) / VM_WORKER_URL.';
+  } else if (artifacts.kernelPath && path.basename(artifacts.kernelPath).includes('ranchu')) {
+    reason +=
+      ' Lưu ý: Android 15 SDK image (kernel-ranchu) được Google thiết kế cho binary Android Emulator tùy biến (goldfish/ranchu pipes, super partition, SwiftShader GPU). Nếu QEMU thuần dừng sau bước "Booting the kernel", hãy xem kernel-serial.log hoặc dùng image bootable Android-x86/BlissOS (.iso/.qcow2) / VM_WORKER_URL.';
   }
 
   return {

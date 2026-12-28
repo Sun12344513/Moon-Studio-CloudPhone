@@ -58,6 +58,7 @@ import {
   normalizeStreamQuality,
   screenStreamService,
 } from './server/adapters/screenStreamAdapter.js';
+import { verifyFirebaseEmailToken } from './server/firebaseVerify.js';
 import { probeHostCapabilities, resolveRuntimeBinary } from './server/hostProbe.js';
 import { proxyManager } from './server/proxyManager.js';
 import { qemuInstaller } from './server/qemuInstaller.js';
@@ -336,15 +337,16 @@ async function bootstrapServer() {
     });
   });
 
-  app.post('/api/auth/register', (req, res) => {
+  app.post('/api/auth/register', async (req, res) => {
     try {
-      const { email, isGuest, displayName, username, password, confirmPassword } = req.body as {
+      const { email, isGuest, displayName, username, password, confirmPassword, firebaseIdToken } = req.body as {
         email?: string;
         isGuest?: boolean;
         displayName?: string;
         username?: string;
         password?: string;
         confirmPassword?: string;
+        firebaseIdToken?: string;
       };
 
       let normalizedEmail: string | null = null;
@@ -394,7 +396,35 @@ async function bootstrapServer() {
       }
 
       const now = new Date();
-      const guestExpiresAt = rawEmail
+      let emailVerified = false;
+      let emailVerifiedAt: string | null = null;
+      let firebaseUid: string | null = null;
+
+      if (!isGuest && rawEmail && typeof firebaseIdToken === 'string' && firebaseIdToken.trim()) {
+        const verified = await verifyFirebaseEmailToken(firebaseIdToken);
+        if (!verified.ok) {
+          res.status(verified.code === 'unconfigured' ? 503 : 400).json({ error: verified.error });
+          return;
+        }
+        if (!verified.data.emailVerified) {
+          res.status(400).json({
+            error: 'Email chưa được xác thực qua Firebase. Vui lòng xác nhận liên kết trong hộp thư hoặc chọn bỏ qua để xác thực sau trong Cài đặt.',
+          });
+          return;
+        }
+        if (verified.data.email !== rawEmail) {
+          res.status(400).json({
+            error: 'Email xác thực Firebase không khớp với địa chỉ Gmail bạn đã nhập.',
+          });
+          return;
+        }
+        emailVerified = true;
+        emailVerifiedAt = now.toISOString();
+        firebaseUid = verified.data.uid;
+      }
+
+      // Treat skipped / unverified email accounts just like guests (30-day retention until verified in Settings)
+      const guestExpiresAt = emailVerified
         ? null
         : new Date(now.getTime() + GUEST_RETENTION_MS).toISOString();
 
@@ -403,7 +433,9 @@ async function bootstrapServer() {
         id: `usr_${crypto.randomUUID().slice(0, 12)}`,
         email: rawEmail,
         emailNormalized: normalizedEmail,
-        emailVerified: false, // Requires real Firebase/OAuth verification
+        emailVerified,
+        emailVerifiedAt,
+        firebaseUid,
         displayName: (displayName || '').trim(),
         username: (username || '').trim(),
         usernameNormalized,
@@ -455,15 +487,23 @@ async function bootstrapServer() {
           newUser.id,
           'guest',
           'Lưu ý tài khoản khách',
-          'Tài khoản khách sẽ tự động xóa sau 30 ngày nếu chưa liên kết Gmail trong Cài đặt → Bảo mật → Liên kết Gmail.',
+          'Tài khoản khách sẽ tự động xóa sau 30 ngày nếu chưa xác thực và liên kết Gmail trong Cài đặt → Bảo mật.',
+          'settings',
+        );
+      } else if (!emailVerified) {
+        notifyUser(
+          newUser.id,
+          'guest',
+          'Email chưa xác thực (hạn 30 ngày)',
+          `Bạn đã bỏ qua xác thực email ${rawEmail}. Tài khoản tạm hoạt động như tài khoản khách và sẽ tự động xóa sau 30 ngày nếu chưa xác thực trong Cài đặt → Bảo mật.`,
           'settings',
         );
       } else {
         notifyUser(
           newUser.id,
-          'system',
-          'Email chưa được xác minh',
-          'Bạn đã đăng ký bằng Gmail. Vì máy chủ chưa bật Firebase Auth/SMTP, email hiện ở trạng thái chưa xác minh.',
+          'account',
+          'Đã xác thực email',
+          `Địa chỉ ${rawEmail} đã được xác thực thành công qua Firebase. Tài khoản của bạn được bảo vệ và không thuộc diện tự động xóa 30 ngày.`,
           'settings',
         );
       }
@@ -625,6 +665,9 @@ async function bootstrapServer() {
       };
       store.saveNow();
 
+      vmManager.claimPendingDefaultVms(adminUser.id, adminUser.username);
+      void vmManager.ensureDefaultVmReady();
+
       const { token } = createSession(adminUser.id, String(req.headers['user-agent'] || ''));
       setSessionCookie(req, res, token);
       res.status(201).json({
@@ -741,33 +784,132 @@ async function bootstrapServer() {
     res.json({ ok: true, message: 'Đã cập nhật mật khẩu thành công.' });
   });
 
-  app.post('/api/account/link-gmail', requireAuth, (req: AuthedRequest, res) => {
+  app.post('/api/account/link-gmail', requireAuth, async (req: AuthedRequest, res) => {
     const user = req.user!;
-    const { email } = req.body as { email?: string };
-    const check = validateGmailEmail(email || '');
+    const { email, firebaseIdToken } = req.body as {
+      email?: string;
+      firebaseIdToken?: string;
+    };
+
+    if (typeof firebaseIdToken !== 'string' || !firebaseIdToken.trim()) {
+      res.status(400).json({
+        error: 'Cần xác thực email qua Firebase trước khi liên kết. Email chưa xác thực sẽ không được liên kết.',
+      });
+      return;
+    }
+
+    const verified = await verifyFirebaseEmailToken(firebaseIdToken);
+    if (!verified.ok) {
+      res.status(verified.code === 'unconfigured' ? 503 : 401).json({ error: verified.error });
+      return;
+    }
+    if (!verified.data.emailVerified) {
+      res.status(403).json({
+        error: 'Email chưa được xác thực qua Firebase. Vui lòng xác nhận liên kết trong hộp thư trước khi liên kết.',
+      });
+      return;
+    }
+
+    const verifiedEmail = verified.data.email;
+    const check = validateGmailEmail(verifiedEmail);
     if (!check.valid) {
       res.status(400).json({ error: check.error });
       return;
     }
-    const norm = (email || '').trim().toLowerCase();
-    const conflict = store.db.users.find((u) => u.emailNormalized === norm && u.id !== user.id);
+    if (email && email.trim() && email.trim().toLowerCase() !== verifiedEmail) {
+      res.status(400).json({
+        error: 'Địa chỉ Gmail xác thực Firebase không khớp với email yêu cầu liên kết.',
+      });
+      return;
+    }
+
+    const conflict = store.db.users.find(
+      (u) => u.emailNormalized === verifiedEmail && u.id !== user.id,
+    );
     if (conflict) {
       res.status(409).json({ error: 'Địa chỉ Gmail này đã được liên kết với tài khoản khác.' });
       return;
     }
 
-    user.email = norm;
-    user.emailNormalized = norm;
-    // Do NOT grant admin or mark verified without real OAuth/Firebase verification
-    user.emailVerified = false;
+    const nowIso = new Date().toISOString();
+    user.email = verifiedEmail;
+    user.emailNormalized = verifiedEmail;
+    user.emailVerified = true;
+    user.emailVerifiedAt = nowIso;
+    user.firebaseUid = verified.data.uid;
     user.guestExpiresAt = null;
     store.saveNow();
 
     notifyUser(
       user.id,
-      'system',
-      'Đã liên kết Gmail',
-      `Tài khoản đã liên kết với ${norm} và không còn thuộc diện tự động xóa 30 ngày của tài khoản khách. Trạng thái email: chưa xác minh qua OAuth/Firebase.`,
+      'account',
+      'Đã xác thực & liên kết Gmail',
+      `Tài khoản đã xác thực và liên kết thành công với ${verifiedEmail}. Tài khoản không còn thuộc diện tự động xóa sau 30 ngày.`,
+      'settings',
+    );
+    res.json({ user: store.toPublicUser(user) });
+  });
+
+  app.post('/api/account/verify-email', requireAuth, async (req: AuthedRequest, res) => {
+    const user = req.user!;
+    const { firebaseIdToken, replaceEmail } = req.body as {
+      firebaseIdToken?: string;
+      replaceEmail?: boolean;
+    };
+
+    if (typeof firebaseIdToken !== 'string' || !firebaseIdToken.trim()) {
+      res.status(400).json({ error: 'Thiếu mã xác thực Firebase.' });
+      return;
+    }
+
+    const verified = await verifyFirebaseEmailToken(firebaseIdToken);
+    if (!verified.ok) {
+      res.status(verified.code === 'unconfigured' ? 503 : 401).json({ error: verified.error });
+      return;
+    }
+    if (!verified.data.emailVerified) {
+      res.status(403).json({
+        error: 'Email chưa được xác thực qua Firebase. Vui lòng mở liên kết trong hộp thư trước khi kiểm tra lại.',
+      });
+      return;
+    }
+
+    const verifiedEmail = verified.data.email;
+    const check = validateGmailEmail(verifiedEmail);
+    if (!check.valid) {
+      res.status(400).json({ error: check.error });
+      return;
+    }
+
+    if (user.emailNormalized && user.emailNormalized !== verifiedEmail && !replaceEmail) {
+      res.status(400).json({
+        error: `Email đã xác thực (${verifiedEmail}) khác với email hiện tại (${user.email}).`,
+      });
+      return;
+    }
+
+    const conflict = store.db.users.find(
+      (u) => u.emailNormalized === verifiedEmail && u.id !== user.id,
+    );
+    if (conflict) {
+      res.status(409).json({ error: 'Địa chỉ Gmail này đã thuộc về tài khoản khác.' });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    user.email = verifiedEmail;
+    user.emailNormalized = verifiedEmail;
+    user.emailVerified = true;
+    user.emailVerifiedAt = nowIso;
+    user.firebaseUid = verified.data.uid;
+    user.guestExpiresAt = null;
+    store.saveNow();
+
+    notifyUser(
+      user.id,
+      'account',
+      'Xác thực email thành công',
+      `Email ${verifiedEmail} đã được xác thực qua Firebase. Hạn tự động xóa 30 ngày đã được gỡ bỏ.`,
       'settings',
     );
     res.json({ user: store.toPublicUser(user) });
@@ -1293,7 +1435,7 @@ async function bootstrapServer() {
     const isAdmin = req.user!.role === 'admin';
     const source = String(req.query.source || 'all');
     const search = String(req.query.q || '').trim().toLowerCase();
-    let logs = (store.db.logsByVm[vm.id] || []).map((l) => ({
+    let logs = vmManager.getVmLogs(vm.id).map((l) => ({
       ...l,
       message: redactLogMessage(l.message, isAdmin),
     }));
@@ -1310,6 +1452,8 @@ async function bootstrapServer() {
     }
     res.json({
       logs,
+      createdAt: vm.createdAt,
+      isolated: true,
       logcatAvailable: probeHostCapabilities().adbAvailable && vm.status === 'running',
     });
   });
@@ -1321,7 +1465,7 @@ async function bootstrapServer() {
       return;
     }
     const isAdmin = req.user!.role === 'admin';
-    const logs = store.db.logsByVm[vm.id] || [];
+    const logs = vmManager.getVmLogs(vm.id);
     const text = logs
       .map(
         (l) =>

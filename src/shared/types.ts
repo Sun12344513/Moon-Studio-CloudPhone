@@ -50,6 +50,7 @@ export interface PublicUser {
   id: string;
   email: string | null;
   emailVerified: boolean;
+  emailVerifiedAt?: string | null;
   accountType: AccountType;
   displayName: string;
   username: string;

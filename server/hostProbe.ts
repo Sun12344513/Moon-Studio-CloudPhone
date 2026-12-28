@@ -4,6 +4,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import type { DiagnosticCheckItem, RuntimeMode, SystemCapabilities } from '../src/shared/types.js';
 import { DATA_DIR, IMAGES_DIR, RUNTIME_DIR, store } from './store.js';
+import { isFirebaseConfiguredOnServer } from './firebaseVerify.js';
 
 function ensureExecutable(candidate: string): string {
   try {
@@ -285,9 +286,7 @@ export function probeHostCapabilities(): SystemCapabilities {
     androidImagesFound,
     recommendedRuntimeMode,
     deployMethodDetected,
-    firebaseConfigured: Boolean(
-      process.env.VITE_FIREBASE_API_KEY && process.env.VITE_FIREBASE_PROJECT_ID,
-    ),
+    firebaseConfigured: isFirebaseConfiguredOnServer(),
     googleOauthConfigured: Boolean(process.env.GOOGLE_OAUTH_CLIENT_ID),
     smtpConfigured: Boolean(process.env.SMTP_HOST && process.env.SMTP_USER),
     webPushConfigured: Boolean(
