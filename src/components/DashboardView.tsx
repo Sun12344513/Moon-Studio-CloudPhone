@@ -518,8 +518,8 @@ export function DashboardView({
 
               <p className="text-xs text-[#6B7280] dark:text-slate-400">
                 {tr(
-                  'Cấu hình mặc định: Android 15 (AOSP) · Hồ sơ phần cứng kiểu Google Pixel · Ưu tiên TCG (không bắt buộc KVM).',
-                  'Default profile: Android 15 (AOSP) · Google Pixel-style hardware · TCG-first (KVM optional).',
+                  'Cấu hình mặc định: Android-x86 9.0-r2 (QEMU Bootable) · Hồ sơ phần cứng kiểu Google Pixel · Ưu tiên TCG (không bắt buộc KVM).',
+                  'Default profile: Android-x86 9.0-r2 (QEMU Bootable) · Google Pixel-style hardware · TCG-first (KVM optional).',
                 )}
               </p>
 

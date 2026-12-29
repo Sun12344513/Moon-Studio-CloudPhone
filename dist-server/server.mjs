@@ -1,9 +1,9 @@
 // server.ts
 import "dotenv/config";
 import crypto7 from "node:crypto";
-import fs11 from "node:fs";
+import fs12 from "node:fs";
 import http from "node:http";
-import path10 from "node:path";
+import path11 from "node:path";
 import cookieParser from "cookie-parser";
 import express from "express";
 import multer from "multer";
@@ -1523,7 +1523,15 @@ function findAndroidImages() {
       }
     }
   }
-  return found;
+  const score = (p) => {
+    if (configured && p === configured) return 0;
+    const lower = path5.basename(p).toLowerCase();
+    if (lower.endsWith(".iso") && /android-x86|bliss/i.test(lower)) return 1;
+    if (lower.endsWith(".iso")) return 2;
+    if (lower.endsWith(".qcow2")) return 3;
+    return 4;
+  };
+  return found.sort((a, b) => score(a) - score(b));
 }
 function probeHostCapabilities() {
   const qemuX86Bin = resolveRuntimeBinary(process.env.QEMU_BIN_X86_64 || "qemu-system-x86_64");
@@ -1601,9 +1609,9 @@ function probeHostCapabilities() {
     },
     {
       id: "image",
-      label: "Image Android 15 AOSP",
+      label: "Android Image (QEMU Bootable)",
       status: androidImagesFound.length > 0 ? "ok" : "missing",
-      detail: androidImagesFound.length > 0 ? `Ph\xE1t hi\u1EC7n ${androidImagesFound.length} image t\u1EA1i ${IMAGES_DIR}.` : `Ch\u01B0a c\xF3 t\u1EC7p .img/.qcow2 trong ${IMAGES_DIR}.`
+      detail: androidImagesFound.length > 0 ? `Ph\xE1t hi\u1EC7n ${androidImagesFound.length} image (${path5.basename(androidImagesFound[0])}) t\u1EA1i ${IMAGES_DIR}.` : `Ch\u01B0a c\xF3 t\u1EC7p .iso/.qcow2/.img trong ${IMAGES_DIR}.`
     },
     {
       id: "storage",
@@ -1620,12 +1628,12 @@ function probeHostCapabilities() {
   ];
   const notes = [];
   if (!tcgAvailable) {
-    notes.push("M\xF4i tr\u01B0\u1EDDng hi\u1EC7n t\u1EA1i ch\u01B0a c\xE0i QEMU. Website v\xE0 API v\u1EABn ho\u1EA1t \u0111\u1ED9ng \u0111\u1EA7y \u0111\u1EE7; \u0111\u1EC3 ch\u1EA1y m\xE1y \u1EA3o Android 15 th\u1EADt b\u1EA1n c\xF3 th\u1EC3 c\xE0i QEMU tr\xEAn VPS/host (h\u1ED7 tr\u1EE3 NO KVM / TCG) ho\u1EB7c g\u1EAFn VM Worker b\xEAn ngo\xE0i qua VM_WORKER_URL.");
+    notes.push("M\xF4i tr\u01B0\u1EDDng hi\u1EC7n t\u1EA1i ch\u01B0a c\xE0i QEMU. Website v\xE0 API v\u1EABn ho\u1EA1t \u0111\u1ED9ng \u0111\u1EA7y \u0111\u1EE7; \u0111\u1EC3 ch\u1EA1y m\xE1y \u1EA3o Android th\u1EADt b\u1EA1n c\xF3 th\u1EC3 c\xE0i QEMU tr\xEAn VPS/host (h\u1ED7 tr\u1EE3 NO KVM / TCG) ho\u1EB7c g\u1EAFn VM Worker b\xEAn ngo\xE0i qua VM_WORKER_URL.");
   } else if (!kvmAvailable) {
     notes.push("QEMU s\u1EBD \u01B0u ti\xEAn ch\u1EBF \u0111\u1ED9 TCG (NO KVM) t\u01B0\u01A1ng th\xEDch \u0111a n\u1EC1n t\u1EA3ng.");
   }
   if (tcgAvailable && androidImagesFound.length === 0) {
-    notes.push(`\u0110\xE3 c\xF3 QEMU nh\u01B0ng ch\u01B0a c\xF3 image Android 15 AOSP trong ${IMAGES_DIR}.`);
+    notes.push(`\u0110\xE3 c\xF3 QEMU nh\u01B0ng ch\u01B0a c\xF3 image Android bootable (.iso/.qcow2) trong ${IMAGES_DIR}.`);
   }
   if (!docker.running) {
     notes.push("Docker kh\xF4ng b\u1EAFt bu\u1ED9c \u2014 \u1EE9ng d\u1EE5ng \u0111ang v\u1EADn h\xE0nh \u1EDF ch\u1EBF \u0111\u1ED9 tr\u1EF1c ti\u1EBFp (native runtime).");
@@ -1677,8 +1685,8 @@ function probeHostCapabilities() {
 
 // server/proxyManager.ts
 import crypto5 from "node:crypto";
-import fs9 from "node:fs";
-import path8 from "node:path";
+import fs10 from "node:fs";
+import path9 from "node:path";
 import { execFile as execFile2 } from "node:child_process";
 
 // server/adapters/notificationAdapter.ts
@@ -2407,9 +2415,9 @@ User-Agent: MoonStudio-CloudPhone/2.0\r
 
 // server/vmManager.ts
 import crypto4 from "node:crypto";
-import fs8 from "node:fs";
+import fs9 from "node:fs";
 import os2 from "node:os";
-import path7 from "node:path";
+import path8 from "node:path";
 import { spawn } from "node:child_process";
 
 // server/adapters/runtimeAdapter.ts
@@ -2492,27 +2500,34 @@ function detectAndroidBootArtifacts(imagePath) {
   const isIsoOrQcow2 = ext === ".iso" || ext === ".qcow2";
   const dir = path6.dirname(imagePath);
   const searchDirs = [dir];
-  try {
-    if (fs7.existsSync(dir)) {
-      for (const entry of fs7.readdirSync(dir, { withFileTypes: true })) {
-        if (entry.isDirectory() && /^android-35-/i.test(entry.name)) {
-          const sub = path6.join(dir, entry.name);
-          searchDirs.push(sub);
-          for (const inner of fs7.readdirSync(sub, { withFileTypes: true })) {
-            if (inner.isDirectory()) searchDirs.push(path6.join(sub, inner.name));
+  if (ext !== ".iso") {
+    try {
+      if (fs7.existsSync(dir)) {
+        for (const entry of fs7.readdirSync(dir, { withFileTypes: true })) {
+          if (entry.isDirectory() && /^android-35-/i.test(entry.name)) {
+            const sub = path6.join(dir, entry.name);
+            searchDirs.push(sub);
+            for (const inner of fs7.readdirSync(sub, { withFileTypes: true })) {
+              if (inner.isDirectory()) searchDirs.push(path6.join(sub, inner.name));
+            }
           }
         }
       }
+    } catch {
     }
-  } catch {
   }
   const kernelCandidates = [];
   const ramdiskCandidates = [];
   const vendorCandidates = [];
   for (const d of searchDirs) {
-    kernelCandidates.push(path6.join(d, "kernel-ranchu"), path6.join(d, "kernel-ranchu-64"), path6.join(d, "kernel"));
-    ramdiskCandidates.push(path6.join(d, "ramdisk.img"), path6.join(d, "initrd.img"));
-    vendorCandidates.push(path6.join(d, "vendor.img"));
+    if (ext === ".iso") {
+      kernelCandidates.push(path6.join(d, "kernel"), path6.join(d, "android-x86-kernel"));
+      ramdiskCandidates.push(path6.join(d, "initrd.img"), path6.join(d, "android-x86-initrd.img"));
+    } else {
+      kernelCandidates.push(path6.join(d, "kernel-ranchu"), path6.join(d, "kernel-ranchu-64"), path6.join(d, "kernel"));
+      ramdiskCandidates.push(path6.join(d, "ramdisk.img"), path6.join(d, "initrd.img"));
+      vendorCandidates.push(path6.join(d, "vendor.img"));
+    }
   }
   return {
     kernelPath: findFirstExisting(kernelCandidates),
@@ -2549,7 +2564,7 @@ function buildQemuLaunchPlan(vm, vmRootDir, caps, options) {
       mode: "unavailable",
       binary: null,
       args: [],
-      reason: "QEMU \u0111\xE3 s\u1EB5n s\xE0ng nh\u01B0ng ch\u01B0a t\xECm th\u1EA5y t\u1EC7p image Android 15 AOSP (.img/.qcow2) trong th\u01B0 m\u1EE5c images.",
+      reason: "QEMU \u0111\xE3 s\u1EB5n s\xE0ng nh\u01B0ng ch\u01B0a t\xECm th\u1EA5y t\u1EC7p Android image bootable (.iso/.qcow2/.img) trong th\u01B0 m\u1EE5c images.",
       errorCode: "MS-VM-001"
     };
   }
@@ -2573,7 +2588,15 @@ function buildQemuLaunchPlan(vm, vmRootDir, caps, options) {
   const vncDisplay = Math.max(0, vncPort - 5900);
   const artifacts = detectAndroidBootArtifacts(imagePath);
   const imgExt = path6.extname(imagePath).toLowerCase();
+  const isIsoDirectBoot = imgExt === ".iso" && Boolean(artifacts.kernelPath && artifacts.ramdiskPath);
   const driveFormat = imgExt === ".qcow2" ? "qcow2" : "raw";
+  let effectiveRamMb = vm.ramMb;
+  if (caps.totalRamMb > 0 && caps.totalRamMb <= 4096 && caps.freeRamMb > 0 && vm.ramMb > 1024) {
+    const safeCap = Math.max(1024, Math.floor((caps.freeRamMb - 768) / 128) * 128);
+    if (safeCap < effectiveRamMb) {
+      effectiveRamMb = safeCap;
+    }
+  }
   const args = [];
   if (options?.biosDir && fs7.existsSync(options.biosDir)) {
     args.push("-L", options.biosDir);
@@ -2582,22 +2605,45 @@ function buildQemuLaunchPlan(vm, vmRootDir, caps, options) {
     "-name",
     vm.displayId,
     "-m",
-    String(vm.ramMb),
+    String(effectiveRamMb),
     "-smp",
     String(vm.cpuCores)
   );
   if (imgExt === ".iso") {
-    args.push("-cdrom", imagePath, "-boot", "d");
+    args.push("-cdrom", imagePath);
+    if (!isIsoDirectBoot) {
+      args.push("-boot", "d");
+    }
   } else {
     args.push("-drive", `file=${imagePath},format=${driveFormat},if=virtio,readonly=on`);
   }
-  if (artifacts.vendorPath) {
+  if (artifacts.vendorPath && imgExt !== ".iso") {
     args.push("-drive", `file=${artifacts.vendorPath},format=raw,if=virtio,readonly=on`);
   }
   if (fs7.existsSync(diskPath)) {
     args.push("-drive", `file=${diskPath},format=qcow2,if=virtio`);
   }
-  if (artifacts.kernelPath && artifacts.ramdiskPath) {
+  if (isIsoDirectBoot && artifacts.kernelPath && artifacts.ramdiskPath) {
+    if (caps.qemuX86Available) {
+      args.push("-machine", "q35");
+    }
+    args.push(
+      "-no-reboot",
+      "-device",
+      "virtio-rng-pci",
+      "-device",
+      "virtio-keyboard-pci",
+      "-device",
+      "virtio-tablet-pci",
+      "-kernel",
+      artifacts.kernelPath,
+      "-initrd",
+      artifacts.ramdiskPath,
+      // Direct boot Android-x86 / BlissOS ISO: bypasses SeaBIOS disk errors and GRUB menu completely
+      "-append",
+      "root=/dev/ram0 androidboot.selinux=permissive androidboot.hardware=android_x86_64 SRC= DATA= HWACCEL=0 nomodeset vga=788 console=ttyS0,115200n8 console=tty0"
+    );
+  } else if (artifacts.kernelPath && artifacts.ramdiskPath) {
     if (caps.qemuX86Available) {
       args.push("-machine", "q35");
     }
@@ -2623,7 +2669,7 @@ function buildQemuLaunchPlan(vm, vmRootDir, caps, options) {
     args.push("-accel", "tcg,thread=multi", "-cpu", caps.qemuX86Available ? "max" : "cortex-a72");
   }
   if (caps.qemuX86Available) {
-    args.push("-vga", "virtio");
+    args.push("-vga", isIsoDirectBoot ? "std" : "virtio");
   } else {
     args.push("-device", "virtio-gpu-pci");
   }
@@ -2652,7 +2698,9 @@ function buildQemuLaunchPlan(vm, vmRootDir, caps, options) {
     args.push("-nic", "none");
   }
   let reason = useKvm ? "Ch\u1EA1y QEMU v\u1EDBi t\u0103ng t\u1ED1c ph\u1EA7n c\u1EE9ng KVM t\xF9y ch\u1ECDn." : "Ch\u1EA1y QEMU \u1EDF ch\u1EBF \u0111\u1ED9 TCG (NO KVM) t\u01B0\u01A1ng th\xEDch \u0111a n\u1EC1n t\u1EA3ng.";
-  if (!artifacts.isIsoOrQcow2 && !artifacts.hasBootSector && (!artifacts.kernelPath || !artifacts.ramdiskPath)) {
+  if (isIsoDirectBoot) {
+    reason += " Kh\u1EDFi \u0111\u1ED9ng tr\u1EF1c ti\u1EBFp kernel/initrd t\u1EEB ISO Android-x86 (b\u1ECF qua SeaBIOS & GRUB).";
+  } else if (!artifacts.isIsoOrQcow2 && !artifacts.hasBootSector && (!artifacts.kernelPath || !artifacts.ramdiskPath)) {
     reason += ' L\u01B0u \xFD: t\u1EC7p image raw n\xE0y thi\u1EBFu bootloader v\xE0 thi\u1EBFu kernel-ranchu/ramdisk.img \u0111i k\xE8m \u2014 SeaBIOS c\xF3 th\u1EC3 d\u1EEBng \u1EDF "Booting from Hard Disk...". H\xE3y d\xF9ng image bootable (.iso/.qcow2 Android-x86/BlissOS) ho\u1EB7c \u0111\u1EB7t \u0111\u1EA7y \u0111\u1EE7 kernel-ranchu + ramdisk.img c\xF9ng th\u01B0 m\u1EE5c image.';
   } else if (artifacts.kernelPath && path6.basename(artifacts.kernelPath).includes("ranchu")) {
     reason += ' L\u01B0u \xFD: Android 15 SDK image (kernel-ranchu) \u0111\u01B0\u1EE3c Google thi\u1EBFt k\u1EBF cho binary Android Emulator t\xF9y bi\u1EBFn (goldfish/ranchu pipes, super partition, SwiftShader GPU). N\u1EBFu QEMU thu\u1EA7n d\u1EEBng sau b\u01B0\u1EDBc "Booting the kernel", h\xE3y xem kernel-serial.log ho\u1EB7c d\xF9ng image bootable Android-x86/BlissOS (.iso/.qcow2) / VM_WORKER_URL.';
@@ -2665,6 +2713,171 @@ function buildQemuLaunchPlan(vm, vmRootDir, caps, options) {
     errorCode: null,
     netdevMode
   };
+}
+
+// server/isoExtractor.ts
+import fs8 from "node:fs";
+import path7 from "node:path";
+var SECTOR_SIZE = 2048;
+var COPY_CHUNK_BYTES = 256 * 1024;
+function readSectorRange(fd, startLba, byteLength) {
+  const buf = Buffer.alloc(byteLength);
+  let totalRead = 0;
+  while (totalRead < byteLength) {
+    const n = fs8.readSync(fd, buf, totalRead, byteLength - totalRead, startLba * SECTOR_SIZE + totalRead);
+    if (n <= 0) break;
+    totalRead += n;
+  }
+  return totalRead === byteLength ? buf : buf.subarray(0, totalRead);
+}
+function decodeJolietUtf16Be(buf) {
+  const evenLen = buf.length - buf.length % 2;
+  let out = "";
+  for (let i = 0; i < evenLen; i += 2) {
+    out += String.fromCharCode(buf[i] << 8 | buf[i + 1]);
+  }
+  return out;
+}
+function normalizeIsoName(rawName) {
+  let clean = rawName.replace(/;\d+$/, "");
+  if (clean.endsWith(".")) {
+    clean = clean.slice(0, -1);
+  }
+  return clean;
+}
+function isJolietEscape(vd) {
+  const esc = vd.subarray(88, 120);
+  const sig = esc.toString("latin1");
+  return sig.includes("%/@") || sig.includes("%/C") || sig.includes("%/E");
+}
+function findRootDirectoryRecord(fd) {
+  let pvd = null;
+  let joliet = null;
+  for (let sector = 16; sector < 64; sector++) {
+    const vd = readSectorRange(fd, sector, SECTOR_SIZE);
+    if (vd.length < 200) break;
+    const type = vd[0];
+    const id = vd.subarray(1, 6).toString("latin1");
+    if (id !== "CD001") break;
+    if (type === 255) break;
+    if (type === 1 && !pvd) {
+      const extentLba = vd.readUInt32LE(156 + 2);
+      const size = vd.readUInt32LE(156 + 10);
+      pvd = { extentLba, size, isJoliet: false };
+    } else if (type === 2 && !joliet && isJolietEscape(vd)) {
+      const extentLba = vd.readUInt32LE(156 + 2);
+      const size = vd.readUInt32LE(156 + 10);
+      joliet = { extentLba, size, isJoliet: true };
+    }
+  }
+  return joliet || pvd;
+}
+function parseDirectoryEntries(dirBuf, isJoliet) {
+  const entries = [];
+  let offset = 0;
+  while (offset < dirBuf.length) {
+    const recLen = dirBuf[offset];
+    if (recLen === 0) {
+      const nextSector = (Math.floor(offset / SECTOR_SIZE) + 1) * SECTOR_SIZE;
+      if (nextSector <= offset) break;
+      offset = nextSector;
+      continue;
+    }
+    if (offset + recLen > dirBuf.length || recLen < 34) break;
+    const extentLba = dirBuf.readUInt32LE(offset + 2);
+    const size = dirBuf.readUInt32LE(offset + 10);
+    const flags = dirBuf[offset + 25];
+    const nameLen = dirBuf[offset + 32];
+    const nameEnd = Math.min(offset + 33 + nameLen, offset + recLen);
+    const nameBuf = dirBuf.subarray(offset + 33, nameEnd);
+    if (nameLen === 1 && (nameBuf[0] === 0 || nameBuf[0] === 1)) {
+      offset += recLen;
+      continue;
+    }
+    const rawName = isJoliet ? decodeJolietUtf16Be(nameBuf) : nameBuf.toString("latin1");
+    const name = normalizeIsoName(rawName);
+    if (name) {
+      entries.push({
+        name,
+        isDirectory: (flags & 2) !== 0,
+        extentLba,
+        size
+      });
+    }
+    offset += recLen;
+  }
+  return entries;
+}
+function copyExtentToFile(fd, extentLba, size, destPath) {
+  const tmpPath = `${destPath}.${process.pid}.tmp`;
+  const outFd = fs8.openSync(tmpPath, "w");
+  const chunkBuf = Buffer.allocUnsafe(Math.min(COPY_CHUNK_BYTES, Math.max(1, size)));
+  try {
+    let remaining = size;
+    let isoOffset = extentLba * SECTOR_SIZE;
+    while (remaining > 0) {
+      const toRead = Math.min(remaining, chunkBuf.length);
+      const bytesRead = fs8.readSync(fd, chunkBuf, 0, toRead, isoOffset);
+      if (bytesRead <= 0) {
+        throw new Error(`T\u1EC7p ISO b\u1ECB c\u1EAFt ng\u1EAFn khi gi\u1EA3i n\xE9n ${path7.basename(destPath)}.`);
+      }
+      let written = 0;
+      while (written < bytesRead) {
+        written += fs8.writeSync(outFd, chunkBuf, written, bytesRead - written);
+      }
+      isoOffset += bytesRead;
+      remaining -= bytesRead;
+    }
+  } catch (err) {
+    try {
+      fs8.closeSync(outFd);
+    } catch {
+    }
+    fs8.rmSync(tmpPath, { force: true });
+    throw err;
+  }
+  fs8.closeSync(outFd);
+  fs8.renameSync(tmpPath, destPath);
+}
+async function extractFilesFromIso(isoPath, fileNames, outDir) {
+  if (!fs8.existsSync(outDir)) {
+    fs8.mkdirSync(outDir, { recursive: true });
+  }
+  const fd = fs8.openSync(isoPath, "r");
+  try {
+    const root = findRootDirectoryRecord(fd);
+    if (!root || root.size <= 0) {
+      throw new Error("Kh\xF4ng t\xECm th\u1EA5y c\u1EA5u tr\xFAc ISO9660 h\u1EE3p l\u1EC7 trong t\u1EC7p ISO.");
+    }
+    const dirBuf = readSectorRange(fd, root.extentLba, root.size);
+    const entries = parseDirectoryEntries(dirBuf, root.isJoliet);
+    const byLower = /* @__PURE__ */ new Map();
+    for (const entry of entries) {
+      if (!entry.isDirectory) {
+        byLower.set(entry.name.toLowerCase(), entry);
+      }
+    }
+    const extracted = [];
+    const missing = [];
+    for (const requestedRaw of fileNames) {
+      const safeName = path7.basename(requestedRaw).trim();
+      if (!safeName || safeName === "." || safeName === "..") {
+        missing.push(requestedRaw);
+        continue;
+      }
+      const match = byLower.get(safeName.toLowerCase());
+      if (!match) {
+        missing.push(safeName);
+        continue;
+      }
+      const destPath = path7.join(outDir, safeName);
+      copyExtentToFile(fd, match.extentLba, match.size, destPath);
+      extracted.push(destPath);
+    }
+    return { extracted, missing };
+  } finally {
+    fs8.closeSync(fd);
+  }
 }
 
 // server/vmManager.ts
@@ -2729,7 +2942,7 @@ var VmManager = class _VmManager {
           ownerUsername: owner?.username ?? "MoonAdmin",
           name: "Moon Pixel 01",
           cpuCores: 2,
-          ramMb: 2048,
+          ramMb: caps.totalRamMb <= 4096 ? 1536 : 2048,
           diskGb: 16,
           autoRestart: true
         });
@@ -2755,18 +2968,18 @@ var VmManager = class _VmManager {
     return this.activeQmpSockets.get(vmId) ?? null;
   }
   resolveSafeQmpSocketPath(vmRoot, vmId) {
-    const candidate = path7.join(vmRoot, "qmp.sock");
+    const candidate = path8.join(vmRoot, "qmp.sock");
     if (Buffer.byteLength(candidate, "utf8") < 96) {
       return candidate;
     }
-    return path7.join(os2.tmpdir(), `ms-qmp-${vmId}.sock`);
+    return path8.join(os2.tmpdir(), `ms-qmp-${vmId}.sock`);
   }
   cleanupQmpSocket(vmId, explicitPath) {
     const sockPath = explicitPath ?? this.activeQmpSockets.get(vmId);
     this.activeQmpSockets.delete(vmId);
     if (!sockPath) return;
     try {
-      if (fs8.existsSync(sockPath)) fs8.unlinkSync(sockPath);
+      if (fs9.existsSync(sockPath)) fs9.unlinkSync(sockPath);
     } catch {
     }
   }
@@ -2937,9 +3150,9 @@ var VmManager = class _VmManager {
     const vmExists = store.db.vms.some((v) => v.id === vmId);
     if (!vmExists) return [];
     try {
-      const logFile = path7.join(store.getVmRootDir(vmId), "logs", "vm.log");
-      if (fs8.existsSync(logFile)) {
-        const lines = fs8.readFileSync(logFile, "utf8").split(/\r?\n/).filter((l) => l.trim().length > 0);
+      const logFile = path8.join(store.getVmRootDir(vmId), "logs", "vm.log");
+      if (fs9.existsSync(logFile)) {
+        const lines = fs9.readFileSync(logFile, "utf8").split(/\r?\n/).filter((l) => l.trim().length > 0);
         const parsed = [];
         for (let i = 0; i < lines.length; i++) {
           const entry = this.parseVmLogLine(vmId, lines[i], i);
@@ -2980,10 +3193,10 @@ var VmManager = class _VmManager {
     }
     try {
       const vmRoot = store.getVmRootDir(vmId);
-      const logDir = path7.join(vmRoot, "logs");
-      if (!fs8.existsSync(logDir)) fs8.mkdirSync(logDir, { recursive: true });
-      fs8.appendFileSync(
-        path7.join(logDir, "vm.log"),
+      const logDir = path8.join(vmRoot, "logs");
+      if (!fs9.existsSync(logDir)) fs9.mkdirSync(logDir, { recursive: true });
+      fs9.appendFileSync(
+        path8.join(logDir, "vm.log"),
         `[${entry.timestamp}] [${source.toUpperCase()}] [${level.toUpperCase()}] ${entry.message}
 `,
         "utf8"
@@ -3004,15 +3217,17 @@ var VmManager = class _VmManager {
     const displayId = generateVmDisplayId(existingDisplayIds);
     const caps = probeHostCapabilities();
     const now = (/* @__PURE__ */ new Date()).toISOString();
+    const primaryImage = caps.androidImagesFound[0] || "";
+    const isAndroidX86Iso = /\.iso$/i.test(primaryImage) && /android-x86/i.test(path8.basename(primaryImage));
     const vm = {
       id,
       displayId,
       ownerId: params.ownerId,
       ownerUsername: params.ownerUsername,
       name: params.name.trim() || `Moon Pixel ${seq}`,
-      androidVersion: "Android 15 (AOSP)",
+      androidVersion: isAndroidX86Iso ? "Android-x86 9.0 (QEMU Bootable)" : "Android 15 (AOSP)",
       deviceProfile: "Pixel-style profile (1080\xD72400 @ 420dpi)",
-      imageSourceLabel: caps.androidImagesFound.length > 0 ? path7.basename(caps.androidImagesFound[0]) : "Android 15 AOSP (ch\u01B0a g\u1EAFn image)",
+      imageSourceLabel: primaryImage ? path8.basename(primaryImage) : "Android-x86 9.0-r2 (ch\u01B0a g\u1EAFn image)",
       cpuCores: params.cpuCores,
       ramMb: params.ramMb,
       diskGb: params.diskGb,
@@ -3069,9 +3284,9 @@ var VmManager = class _VmManager {
     };
     const vmRoot = store.getVmRootDir(vm.id);
     store.getVmStorageRoot(vm.id);
-    fs8.writeFileSync(path7.join(vmRoot, "vm-config.json"), JSON.stringify(vm, null, 2), "utf8");
-    fs8.writeFileSync(
-      path7.join(vmRoot, "root-policy.json"),
+    fs9.writeFileSync(path8.join(vmRoot, "vm-config.json"), JSON.stringify(vm, null, 2), "utf8");
+    fs9.writeFileSync(
+      path8.join(vmRoot, "root-policy.json"),
       JSON.stringify(vm.rootPolicy, null, 2),
       "utf8"
     );
@@ -3148,6 +3363,36 @@ CloudPhone c\u1EE7a b\u1EA1n \u0111\xE3 s\u1EB5n s\xE0ng \u0111\u1EC3 kh\u1EDFi 
       );
       const caps = probeHostCapabilities();
       const vmRoot = store.getVmRootDir(vm.id);
+      const selectedImg = caps.androidImagesFound[0];
+      if (selectedImg && /\.iso$/i.test(selectedImg)) {
+        const imgDir = path8.dirname(selectedImg);
+        const hasKernel = fs9.existsSync(path8.join(imgDir, "kernel"));
+        const hasInitrd = fs9.existsSync(path8.join(imgDir, "initrd.img"));
+        if (!hasKernel || !hasInitrd) {
+          try {
+            const ex = await extractFilesFromIso(selectedImg, ["kernel", "initrd.img"], imgDir);
+            if (ex.extracted.length > 0) {
+              this.appendLog(
+                vm.id,
+                "boot",
+                "info",
+                `[${vm.displayId}] \u0110\xE3 t\u1EF1 \u0111\u1ED9ng tr\xEDch xu\u1EA5t ${ex.extracted.map((p) => path8.basename(p)).join(", ")} t\u1EEB ISO \u0111\u1EC3 kh\u1EDFi \u0111\u1ED9ng th\u1EB3ng qua SeaBIOS & GRUB.`
+              );
+            }
+          } catch (err) {
+            this.appendLog(
+              vm.id,
+              "boot",
+              "warn",
+              `[${vm.displayId}] Kh\xF4ng th\u1EC3 tr\xEDch xu\u1EA5t kernel/initrd t\u1EEB ISO: ${err instanceof Error ? err.message : "kh\xF4ng r\xF5"}.`
+            );
+          }
+        }
+        if (/android-x86/i.test(path8.basename(selectedImg))) {
+          vm.androidVersion = "Android-x86 9.0 (QEMU Bootable)";
+          vm.imageSourceLabel = path8.basename(selectedImg);
+        }
+      }
       const plan = buildQemuLaunchPlan(vm, vmRoot, caps);
       vm.runtimeMode = plan.mode;
       this.appendLog(
@@ -3156,7 +3401,7 @@ CloudPhone c\u1EE7a b\u1EA1n \u0111\xE3 s\u1EB5n s\xE0ng \u0111\u1EC3 kh\u1EDFi 
         caps.tcgAvailable ? "info" : "warn",
         `[${vm.displayId}] QEMU=${caps.tcgAvailable ? "OK" : "MISSING"}, TCG(NO KVM)=${caps.tcgAvailable ? "OK" : "MISSING"}, KVM(optional)=${caps.kvmAvailable ? "AVAILABLE" : "NOT_PRESENT"}, Image=${caps.androidImagesFound.length > 0 ? "OK" : "MISSING"}.`
       );
-      if (plan.mode !== "unavailable" && plan.reason.includes("SeaBIOS")) {
+      if (plan.mode !== "unavailable" && plan.reason.includes("SeaBIOS") && !plan.reason.includes("b\u1ECF qua SeaBIOS")) {
         this.appendLog(vm.id, "qemu", "warn", `[${vm.displayId}] ${plan.reason}`);
       }
       if (plan.mode === "unavailable" || !plan.binary && plan.mode !== "external-worker") {
@@ -3265,8 +3510,8 @@ CloudPhone c\u1EE7a b\u1EA1n \u0111\xE3 s\u1EB5n s\xE0ng \u0111\u1EC3 kh\u1EDFi 
           `[${vm.displayId}] C\u1ED5ng VNC ${preferredVnc} \u0111ang b\u1EADn \u2014 t\u1EF1 \u0111\u1ED9ng chuy\u1EC3n sang c\u1ED5ng tr\u1ED1ng ${activeVncPort}.`
         );
       }
-      const candidateBiosDir = path7.join(RUNTIME_DIR, "share", "qemu");
-      const biosDir = fs8.existsSync(candidateBiosDir) ? candidateBiosDir : null;
+      const candidateBiosDir = path8.join(RUNTIME_DIR, "share", "qemu");
+      const biosDir = fs9.existsSync(candidateBiosDir) ? candidateBiosDir : null;
       const qmpSocketPath = this.resolveSafeQmpSocketPath(vmRoot, vm.id);
       let activeNetdevMode = "user-hostfwd";
       let enableVnc = true;
@@ -3288,7 +3533,7 @@ CloudPhone c\u1EE7a b\u1EA1n \u0111\xE3 s\u1EB5n s\xE0ng \u0111\u1EC3 kh\u1EDFi 
           biosDir,
           enableVnc,
           qmpSocketPath: enableQmp ? qmpSocketPath : null,
-          serialLogPath: path7.join(vmRoot, "kernel-serial.log")
+          serialLogPath: path8.join(vmRoot, "kernel-serial.log")
         });
         const resolvedBin = resolveRuntimeBinary(activePlan.binary);
         const child = spawn(resolvedBin, activePlan.args, {
@@ -3511,7 +3756,7 @@ CloudPhone c\u1EE7a b\u1EA1n \u0111\xE3 s\u1EB5n s\xE0ng \u0111\u1EC3 kh\u1EDFi 
         "info",
         `[${vm.displayId}] \u0110\xE3 kh\u1EDFi \u0111\u1ED9ng (${activePlan.mode}, netdev=${activeNetdevMode}, PID=${vm.pid}).`
       );
-      this.attachSerialLogTail(vm.id, path7.join(vmRoot, "kernel-serial.log"));
+      this.attachSerialLogTail(vm.id, path8.join(vmRoot, "kernel-serial.log"));
       if (caps.adbAvailable && activeNetdevMode === "user-hostfwd" && vm.adbPort) {
         this.attachAdbLogcat(vm.id, vm.adbPort);
       }
@@ -3591,8 +3836,8 @@ CloudPhone c\u1EE7a b\u1EA1n \u0111\xE3 s\u1EB5n s\xE0ng \u0111\u1EC3 kh\u1EDFi 
     this.clearSerialLogTail(vmId);
     let offset = 0;
     try {
-      if (fs8.existsSync(serialLogPath)) {
-        offset = fs8.statSync(serialLogPath).size;
+      if (fs9.existsSync(serialLogPath)) {
+        offset = fs9.statSync(serialLogPath).size;
       }
     } catch {
       offset = 0;
@@ -3603,17 +3848,17 @@ CloudPhone c\u1EE7a b\u1EA1n \u0111\xE3 s\u1EB5n s\xE0ng \u0111\u1EC3 kh\u1EDFi 
         return;
       }
       try {
-        if (!fs8.existsSync(serialLogPath)) return;
-        const size = fs8.statSync(serialLogPath).size;
+        if (!fs9.existsSync(serialLogPath)) return;
+        const size = fs9.statSync(serialLogPath).size;
         if (size <= offset) return;
         const chunkLen = Math.min(size - offset, 64 * 1024);
         const buf = Buffer.alloc(chunkLen);
-        const fd = fs8.openSync(serialLogPath, "r");
+        const fd = fs9.openSync(serialLogPath, "r");
         let bytesRead = 0;
         try {
-          bytesRead = fs8.readSync(fd, buf, 0, chunkLen, offset);
+          bytesRead = fs9.readSync(fd, buf, 0, chunkLen, offset);
         } finally {
-          fs8.closeSync(fd);
+          fs9.closeSync(fd);
         }
         offset += bytesRead;
         const text = buf.subarray(0, bytesRead).toString("utf8");
@@ -3691,8 +3936,8 @@ CloudPhone c\u1EE7a b\u1EA1n \u0111\xE3 s\u1EB5n s\xE0ng \u0111\u1EC3 kh\u1EDFi 
     store.db.apkJobs = store.db.apkJobs.filter((j) => j.vmId !== vmId);
     try {
       const vmRoot = store.getVmRootDir(vmId);
-      if (fs8.existsSync(vmRoot)) {
-        fs8.rmSync(vmRoot, { recursive: true, force: true });
+      if (fs9.existsSync(vmRoot)) {
+        fs9.rmSync(vmRoot, { recursive: true, force: true });
       }
     } catch {
     }
@@ -3853,8 +4098,8 @@ CloudPhone c\u1EE7a b\u1EA1n \u0111\xE3 s\u1EB5n s\xE0ng \u0111\u1EC3 kh\u1EDFi 
   persistRootPolicy(vm) {
     try {
       const vmRoot = store.getVmRootDir(vm.id);
-      fs8.writeFileSync(
-        path7.join(vmRoot, "root-policy.json"),
+      fs9.writeFileSync(
+        path8.join(vmRoot, "root-policy.json"),
         JSON.stringify(vm.rootPolicy, null, 2),
         "utf8"
       );
@@ -4227,8 +4472,8 @@ var ProxyManager = class {
   writeVmProxyFile(vm) {
     try {
       const vmRoot = store.getVmRootDir(vm.id);
-      if (!fs9.existsSync(vmRoot)) fs9.mkdirSync(vmRoot, { recursive: true });
-      const filePath = path8.join(vmRoot, "network-proxy.json");
+      if (!fs10.existsSync(vmRoot)) fs10.mkdirSync(vmRoot, { recursive: true });
+      const filePath = path9.join(vmRoot, "network-proxy.json");
       const net4 = this.ensureVmNetwork(vm);
       const payload = {
         vmId: vm.id,
@@ -4242,7 +4487,7 @@ var ProxyManager = class {
         outboundIp: net4.outboundIp,
         updatedAt: (/* @__PURE__ */ new Date()).toISOString()
       };
-      fs9.writeFileSync(filePath, JSON.stringify(payload, null, 2), "utf8");
+      fs10.writeFileSync(filePath, JSON.stringify(payload, null, 2), "utf8");
       return filePath;
     } catch {
       return null;
@@ -4918,12 +5163,12 @@ var proxyManager = new ProxyManager();
 // server/qemuInstaller.ts
 import { execFile as execFile3 } from "node:child_process";
 import crypto6 from "node:crypto";
-import fs10 from "node:fs";
+import fs11 from "node:fs";
 import os3 from "node:os";
-import path9 from "node:path";
+import path10 from "node:path";
 var MAX_SETUP_LOGS = 200;
-var STATE_FILE = path9.join(RUNTIME_DIR, "runtime-state.json");
-var RUNTIME_BIN_DIR = path9.join(RUNTIME_DIR, "bin");
+var STATE_FILE = path10.join(RUNTIME_DIR, "runtime-state.json");
+var RUNTIME_BIN_DIR = path10.join(RUNTIME_DIR, "bin");
 var PRELOAD_ANDROID_IMAGES_DIR = process.env.PRELOAD_ANDROID_IMAGES_DIR?.trim() || "/opt/moon-android-images";
 function shouldAutoDownloadAndroidImage(env = process.env) {
   const val = env.AUTO_DOWNLOAD_ANDROID_IMAGE?.trim().toLowerCase();
@@ -4942,20 +5187,20 @@ var COMPANION_BOOT_FILES = [
 ];
 function tryCopyPreloadedImages(preloadDir, targetDir) {
   try {
-    if (!preloadDir || !fs10.existsSync(preloadDir)) return [];
-    if (!fs10.existsSync(targetDir)) fs10.mkdirSync(targetDir, { recursive: true });
-    const existing = fs10.readdirSync(targetDir).filter((f) => /\.(img|qcow2|iso|raw)$/i.test(f) && isLikelyValidDiskImageFile(path9.join(targetDir, f)));
+    if (!preloadDir || !fs11.existsSync(preloadDir)) return [];
+    if (!fs11.existsSync(targetDir)) fs11.mkdirSync(targetDir, { recursive: true });
+    const existing = fs11.readdirSync(targetDir).filter((f) => /\.(img|qcow2|iso|raw)$/i.test(f) && isLikelyValidDiskImageFile(path10.join(targetDir, f)));
     if (existing.length > 0) return [];
     const copied = [];
-    const entries = fs10.readdirSync(preloadDir, { withFileTypes: true });
+    const entries = fs11.readdirSync(preloadDir, { withFileTypes: true });
     for (const entry of entries) {
       if (!entry.isFile()) continue;
-      const src = path9.join(preloadDir, entry.name);
+      const src = path10.join(preloadDir, entry.name);
       const isMainImage = /\.(img|qcow2|iso|raw)$/i.test(entry.name) && isLikelyValidDiskImageFile(src);
       const isCompanion = COMPANION_BOOT_FILES.includes(entry.name.toLowerCase());
       if (!isMainImage && !isCompanion) continue;
-      const dst = path9.join(targetDir, entry.name);
-      fs10.copyFileSync(src, dst);
+      const dst = path10.join(targetDir, entry.name);
+      fs11.copyFileSync(src, dst);
       if (isMainImage) copied.push(dst);
     }
     return copied;
@@ -5050,7 +5295,7 @@ function isSafeDownloadUrl(rawUrl) {
 async function computeFileSha256(filePath) {
   return new Promise((resolve, reject) => {
     const hash = crypto6.createHash("sha256");
-    const stream = fs10.createReadStream(filePath);
+    const stream = fs11.createReadStream(filePath);
     stream.on("data", (chunk) => hash.update(chunk));
     stream.on("end", () => resolve(hash.digest("hex").toLowerCase()));
     stream.on("error", reject);
@@ -5072,42 +5317,14 @@ async function verifySha256IfProvided(filePath, expectedSha256) {
   }
   return { ok: true, actual };
 }
-var OFFICIAL_ANDROID_SYS_IMG_MANIFEST_URL = "https://dl.google.com/android/repository/sys-img/android/sys-img2-3.xml";
-var OFFICIAL_ANDROID_SYS_IMG_BASE_URL = "https://dl.google.com/android/repository/sys-img/android/";
-function parseOfficialAndroid15Manifest(xml, baseUrl = OFFICIAL_ANDROID_SYS_IMG_BASE_URL, preferredAbi = os3.arch() === "arm64" ? "arm64-v8a" : "x86_64") {
-  if (!xml || !isSafeDownloadUrl(baseUrl)) return null;
-  const blockRegex = /<remotePackage\s+path="system-images;android-35;default;([^"]+)"[^>]*>([\s\S]*?)<\/remotePackage>/gi;
-  let match;
-  while ((match = blockRegex.exec(xml)) !== null) {
-    const abi = match[1].trim();
-    if (abi !== preferredAbi) continue;
-    const body = match[2];
-    const urlMatch = /<url>([^<]+\.zip)<\/url>/i.exec(body);
-    const sizeMatch = /<size>(\d+)<\/size>/i.exec(body);
-    const sha1Match = /<checksum\s+type="sha1">([a-f0-9]{40})<\/checksum>/i.exec(body);
-    const nameMatch = /<display-name>([^<]+)<\/display-name>/i.exec(body);
-    if (!urlMatch || !sizeMatch || !sha1Match) continue;
-    const rawFile = urlMatch[1].trim();
-    if (!/^[a-zA-Z0-9._-]+\.zip$/.test(rawFile)) continue;
-    const resolvedUrl = new URL(rawFile, baseUrl).toString();
-    if (!isSafeDownloadUrl(resolvedUrl)) continue;
-    const sizeBytes = Number(sizeMatch[1]);
-    if (!Number.isFinite(sizeBytes) || sizeBytes < 1024 * 1024) continue;
-    return {
-      apiLevel: 35,
-      abi,
-      url: resolvedUrl,
-      sizeBytes,
-      sha1: sha1Match[1].toLowerCase(),
-      displayName: (nameMatch?.[1] || `Android 15 (${abi})`).trim()
-    };
-  }
-  return null;
-}
+var OFFICIAL_ANDROID_X86_URL = "https://downloads.sourceforge.net/project/android-x86/Release%209.0/android-x86_64-9.0-r2.iso";
+var OFFICIAL_ANDROID_X86_SHA1 = "1cc85b5ed7c830ff71aecf8405c7281a9c995aa0";
+var OFFICIAL_ANDROID_X86_FILENAME = "android-x86_64-9.0-r2.iso";
+var OFFICIAL_ANDROID_X86_SIZE_BYTES = 965738496;
 async function computeFileSha1(filePath) {
   return new Promise((resolve, reject) => {
     const hash = crypto6.createHash("sha1");
-    const stream = fs10.createReadStream(filePath);
+    const stream = fs11.createReadStream(filePath);
     stream.on("data", (chunk) => hash.update(chunk));
     stream.on("end", () => resolve(hash.digest("hex").toLowerCase()));
     stream.on("error", reject);
@@ -5205,9 +5422,9 @@ async function detectPackageManager() {
 }
 async function detectDiskFreeMb(dirPath) {
   try {
-    if (!fs10.existsSync(dirPath)) fs10.mkdirSync(dirPath, { recursive: true });
-    if (typeof fs10.statfsSync === "function") {
-      const stat = fs10.statfsSync(dirPath);
+    if (!fs11.existsSync(dirPath)) fs11.mkdirSync(dirPath, { recursive: true });
+    if (typeof fs11.statfsSync === "function") {
+      const stat = fs11.statfsSync(dirPath);
       return Math.floor(Number(stat.bavail) * Number(stat.bsize) / (1024 * 1024));
     }
   } catch {
@@ -5231,7 +5448,7 @@ async function hasInstallPrivileges() {
 }
 function ensureRuntimeDirs() {
   for (const dir of [IMAGES_DIR, RUNTIME_DIR, RUNTIME_BIN_DIR]) {
-    if (!fs10.existsSync(dir)) fs10.mkdirSync(dir, { recursive: true });
+    if (!fs11.existsSync(dir)) fs11.mkdirSync(dir, { recursive: true });
   }
 }
 var DOCKER_GUIDANCE = "\u0110\u1EC3 ch\u1EA1y m\xE1y \u1EA3o Android 15 th\u1EADt m\xE0 kh\xF4ng c\u1EA7n c\u1EA5u h\xECnh th\u1EE7 c\xF4ng, h\xE3y tri\u1EC3n khai b\u1EB1ng Docker (Dockerfile \u0111\xE3 c\xE0i s\u1EB5n QEMU TCG & ADB b\xEAn trong container): docker compose up -d --build";
@@ -5328,8 +5545,8 @@ var QemuInstaller = class {
   }
   loadPersistedMeta() {
     try {
-      if (!fs10.existsSync(STATE_FILE)) return null;
-      return JSON.parse(fs10.readFileSync(STATE_FILE, "utf8"));
+      if (!fs11.existsSync(STATE_FILE)) return null;
+      return JSON.parse(fs11.readFileSync(STATE_FILE, "utf8"));
     } catch {
       return null;
     }
@@ -5346,8 +5563,8 @@ var QemuInstaller = class {
         ...extra
       };
       const tmp = `${STATE_FILE}.${process.pid}.tmp`;
-      fs10.writeFileSync(tmp, JSON.stringify(next, null, 2), "utf8");
-      fs10.renameSync(tmp, STATE_FILE);
+      fs11.writeFileSync(tmp, JSON.stringify(next, null, 2), "utf8");
+      fs11.renameSync(tmp, STATE_FILE);
     } catch {
     }
   }
@@ -5469,7 +5686,7 @@ var QemuInstaller = class {
     if (this.autoAttemptedThisBoot) {
       if (trigger === "user_visit" && !this.autoDownloadAttemptedOnVisit && inspected.phase === "Waiting for Android Image" && shouldAutoDownloadAndroidImage()) {
         this.autoDownloadAttemptedOnVisit = true;
-        this.pushLog("info", "T\u1EF1 \u0111\u1ED9ng t\u1EA3i Android 15 Image khi ng\u01B0\u1EDDi d\xF9ng m\u1EDF giao di\u1EC7n web (ch\u1EBF \u0111\u1ED9 npm).");
+        this.pushLog("info", "T\u1EF1 \u0111\u1ED9ng t\u1EA3i Android-x86 9.0-r2 ISO (QEMU bootable) khi ng\u01B0\u1EDDi d\xF9ng m\u1EDF giao di\u1EC7n web (ch\u1EBF \u0111\u1ED9 npm).");
         return this.startSetup({ downloadOfficialImage: true });
       }
       return inspected;
@@ -5521,8 +5738,8 @@ var QemuInstaller = class {
     ensureRuntimeDirs();
     let existingBytes = 0;
     try {
-      if (fs10.existsSync(partPath)) {
-        existingBytes = fs10.statSync(partPath).size;
+      if (fs11.existsSync(partPath)) {
+        existingBytes = fs11.statSync(partPath).size;
       }
     } catch {
       existingBytes = 0;
@@ -5565,7 +5782,7 @@ var QemuInstaller = class {
           this.state.bytesDownloaded,
           this.state.totalBytes
         );
-        const outStream = fs10.createWriteStream(partPath, { flags: isResumed ? "a" : "w" });
+        const outStream = fs11.createWriteStream(partPath, { flags: isResumed ? "a" : "w" });
         const reader = resp.body?.getReader();
         if (!reader) {
           outStream.close();
@@ -5600,10 +5817,10 @@ var QemuInstaller = class {
       }
       const verify = await verifySha256IfProvided(partPath, expectedSha256);
       if (!verify.ok) {
-        fs10.rmSync(partPath, { force: true });
+        fs11.rmSync(partPath, { force: true });
         return { ok: false, error: verify.error };
       }
-      fs10.renameSync(partPath, destPath);
+      fs11.renameSync(partPath, destPath);
       this.pushLog("info", `Ho\xE0n t\u1EA5t t\u1EA3i & x\xE1c minh ${componentLabel} (SHA-256: ${verify.actual.slice(0, 12)}...).`);
       return { ok: true, sha256: verify.actual };
     } catch (err) {
@@ -5615,7 +5832,7 @@ var QemuInstaller = class {
       clearTimeout(timer);
     }
   }
-  async downloadWithCurlOrFetch(url, destPath, componentLabel, expectedSha256) {
+  async downloadWithCurlOrFetch(url, destPath, componentLabel, expectedSha256, timeoutMs = 5 * 60 * 1e3) {
     if (!isSafeDownloadUrl(url)) {
       return {
         ok: false,
@@ -5631,15 +5848,15 @@ var QemuInstaller = class {
       const curlRes = await runExec(
         "curl",
         ["-fsSL", "--retry", "3", "--retry-delay", "2", "-C", "-", "-o", partPath, url],
-        5 * 60 * 1e3
+        timeoutMs
       );
-      if (curlRes.ok && fs10.existsSync(partPath)) {
+      if (curlRes.ok && fs11.existsSync(partPath)) {
         const verify = await verifySha256IfProvided(partPath, expectedSha256);
         if (!verify.ok) {
-          fs10.rmSync(partPath, { force: true });
+          fs11.rmSync(partPath, { force: true });
           return { ok: false, error: verify.error };
         }
-        fs10.renameSync(partPath, destPath);
+        fs11.renameSync(partPath, destPath);
         this.pushLog("info", `curl t\u1EA3i & x\xE1c minh th\xE0nh c\xF4ng ${componentLabel} (SHA-256: ${verify.actual.slice(0, 12)}...).`);
         return { ok: true, sha256: verify.actual };
       }
@@ -5794,7 +6011,7 @@ var QemuInstaller = class {
         this.setStep("downloading_qemu", "running", "Downloading QEMU package on server");
         this.setPhase("Downloading QEMU", "QEMU runtime archive");
         const archiveExt = qemuBinaryUrl.endsWith(".zip") ? ".zip" : qemuBinaryUrl.endsWith(".tar.xz") ? ".tar.xz" : qemuBinaryUrl.endsWith(".tar.gz") || qemuBinaryUrl.endsWith(".tgz") ? ".tar.gz" : ".bin";
-        const destArchive = path9.join(RUNTIME_DIR, `qemu-package${archiveExt}`);
+        const destArchive = path10.join(RUNTIME_DIR, `qemu-package${archiveExt}`);
         const dl = await this.downloadFileWithProgress(
           qemuBinaryUrl,
           destArchive,
@@ -5835,14 +6052,14 @@ var QemuInstaller = class {
             return;
           }
         } else {
-          const targetBin = path9.join(RUNTIME_BIN_DIR, "qemu-system-x86_64");
-          fs10.renameSync(destArchive, targetBin);
-          fs10.chmodSync(targetBin, 493);
+          const targetBin = path10.join(RUNTIME_BIN_DIR, "qemu-system-x86_64");
+          fs11.renameSync(destArchive, targetBin);
+          fs11.chmodSync(targetBin, 493);
         }
-        for (const entry of fs10.readdirSync(RUNTIME_BIN_DIR)) {
+        for (const entry of fs11.readdirSync(RUNTIME_BIN_DIR)) {
           if (/qemu|adb/i.test(entry)) {
             try {
-              fs10.chmodSync(path9.join(RUNTIME_BIN_DIR, entry), 493);
+              fs11.chmodSync(path10.join(RUNTIME_BIN_DIR, entry), 493);
             } catch {
             }
           }
@@ -5857,7 +6074,7 @@ var QemuInstaller = class {
         this.pushLog("info", "Kh\xF4ng c\xF3 root/sudo \u2014 t\u1EF1 \u0111\u1ED9ng d\xF9ng curl t\u1EA3i b\u1EA3n QEMU static ch\xEDnh th\u1EE9c v\xE0o th\u01B0 m\u1EE5c runtime user-space.");
         const downloadedArchives = [];
         for (const asset of assets) {
-          const archivePath = path9.join(RUNTIME_DIR, `${asset.label}.tar.gz`);
+          const archivePath = path10.join(RUNTIME_DIR, `${asset.label}.tar.gz`);
           const dl = await this.downloadWithCurlOrFetch(asset.url, archivePath, asset.label, asset.sha256);
           if (!dl.ok) {
             this.state.lastError = dl.error || `T\u1EA3i ${asset.label} b\u1EB1ng curl th\u1EA5t b\u1EA1i.`;
@@ -5875,7 +6092,7 @@ var QemuInstaller = class {
         this.setPhase("Installing QEMU", "Extracting QEMU (user-space)");
         for (const { asset, file } of downloadedArchives) {
           const targetDir = asset.extractInto === "bin" ? RUNTIME_BIN_DIR : RUNTIME_DIR;
-          fs10.mkdirSync(targetDir, { recursive: true });
+          fs11.mkdirSync(targetDir, { recursive: true });
           const ex = await runExec("tar", ["-xzf", file, "-C", targetDir], 12e4);
           if (!ex.ok) {
             this.state.lastError = `Gi\u1EA3i n\xE9n ${asset.label} th\u1EA5t b\u1EA1i.`;
@@ -5886,13 +6103,13 @@ var QemuInstaller = class {
             this.setPhase("Installation Failed");
             return;
           }
-          fs10.rmSync(file, { force: true });
+          fs11.rmSync(file, { force: true });
         }
-        if (fs10.existsSync(RUNTIME_BIN_DIR)) {
-          for (const entry of fs10.readdirSync(RUNTIME_BIN_DIR)) {
+        if (fs11.existsSync(RUNTIME_BIN_DIR)) {
+          for (const entry of fs11.readdirSync(RUNTIME_BIN_DIR)) {
             if (/qemu|adb/i.test(entry)) {
               try {
-                fs10.chmodSync(path9.join(RUNTIME_BIN_DIR, entry), 493);
+                fs11.chmodSync(path10.join(RUNTIME_BIN_DIR, entry), 493);
               } catch {
               }
             }
@@ -5950,29 +6167,51 @@ var QemuInstaller = class {
       if (preloadedCopied.length > 0) {
         this.pushLog(
           "info",
-          `\u0110\xE3 t\u1EF1 \u0111\u1ED9ng sao ch\xE9p Android 15 image t\u1EEB Docker preload: ${preloadedCopied.map((p) => path9.basename(p)).join(", ")}`
+          `\u0110\xE3 t\u1EF1 \u0111\u1ED9ng sao ch\xE9p Android image t\u1EEB Docker preload: ${preloadedCopied.map((p) => path10.basename(p)).join(", ")}`
         );
       }
       const postPreloadCaps = preloadedCopied.length > 0 ? probeHostCapabilities() : verifiedQemuCaps;
       const validImages = postPreloadCaps.androidImagesFound.filter(isLikelyValidDiskImageFile);
       const shouldDownloadOfficialImage = options.downloadOfficialImage ?? shouldAutoDownloadAndroidImage();
       if (validImages.length > 0) {
+        const primary = validImages[0];
+        if (/\.iso$/i.test(primary)) {
+          const imgDir = path10.dirname(primary);
+          if (!fs11.existsSync(path10.join(imgDir, "kernel")) || !fs11.existsSync(path10.join(imgDir, "initrd.img"))) {
+            try {
+              const ex = await extractFilesFromIso(primary, ["kernel", "initrd.img"], imgDir);
+              if (ex.extracted.length > 0) {
+                this.pushLog(
+                  "info",
+                  `\u0110\xE3 t\u1EF1 \u0111\u1ED9ng tr\xEDch xu\u1EA5t ${ex.extracted.map((p) => path10.basename(p)).join(", ")} t\u1EEB ${path10.basename(primary)}.`
+                );
+              }
+            } catch (err) {
+              this.pushLog(
+                "warn",
+                `Ch\u01B0a tr\xEDch xu\u1EA5t \u0111\u01B0\u1EE3c kernel/initrd t\u1EEB ISO: ${err instanceof Error ? err.message : "kh\xF4ng r\xF5"}`
+              );
+            }
+          }
+        }
         this.state.imageFound = true;
         this.state.imageIntegrityOk = true;
-        this.setStep("downloading_android_image", "skipped", `Found ${path9.basename(validImages[0])}`);
-        this.pushLog("info", `\u0110\xE3 c\xF3 Android 15 Image h\u1EE3p l\u1EC7: ${path9.basename(validImages[0])}`);
+        this.setStep("downloading_android_image", "skipped", `Found ${path10.basename(primary)}`);
+        this.pushLog("info", `\u0110\xE3 c\xF3 Android Image h\u1EE3p l\u1EC7: ${path10.basename(primary)}`);
       } else if (imageUrl) {
-        this.setStep("downloading_android_image", "running", "Downloading Android 15 image on server");
-        this.setPhase("Downloading Android Image", "android-15-aosp.img");
-        const targetFile = path9.join(IMAGES_DIR, "android-15-aosp.img");
+        const isIsoUrl = /\.iso(\?|$)/i.test(imageUrl);
+        const targetName = isIsoUrl ? "custom-android.iso" : "android-custom.img";
+        this.setStep("downloading_android_image", "running", `Downloading ${targetName} on server`);
+        this.setPhase("Downloading Android Image", targetName);
+        const targetFile = path10.join(IMAGES_DIR, targetName);
         const dl = await this.downloadFileWithProgress(
           imageUrl,
           targetFile,
-          "Android 15 AOSP Image",
+          "Android Image",
           process.env.ANDROID_IMAGE_SHA256
         );
         if (!dl.ok) {
-          this.state.lastError = dl.error || "T\u1EA3i Android 15 Image th\u1EA5t b\u1EA1i.";
+          this.state.lastError = dl.error || "T\u1EA3i Android Image th\u1EA5t b\u1EA1i.";
           this.state.adminDetails = this.state.lastError;
           this.setStep("downloading_android_image", "failed", "Image download failed");
           this.pushLog("error", this.state.lastError);
@@ -5980,91 +6219,80 @@ var QemuInstaller = class {
           return;
         }
         if (!isLikelyValidDiskImageFile(targetFile)) {
-          fs10.rmSync(targetFile, { force: true });
-          this.state.lastError = "T\u1EC7p Android 15 Image v\u1EEBa t\u1EA3i kh\xF4ng h\u1EE3p l\u1EC7.";
+          fs11.rmSync(targetFile, { force: true });
+          this.state.lastError = "T\u1EC7p Android Image v\u1EEBa t\u1EA3i kh\xF4ng h\u1EE3p l\u1EC7.";
           this.state.adminDetails = this.state.lastError;
           this.setStep("downloading_android_image", "failed", "Downloaded image failed validation");
           this.pushLog("error", this.state.lastError);
           this.setPhase("Installation Failed");
           return;
         }
+        if (isIsoUrl) {
+          try {
+            const ex = await extractFilesFromIso(targetFile, ["kernel", "initrd.img"], IMAGES_DIR);
+            if (ex.extracted.length > 0) {
+              this.pushLog(
+                "info",
+                `\u0110\xE3 tr\xEDch xu\u1EA5t ${ex.extracted.map((p) => path10.basename(p)).join(", ")} t\u1EEB ${targetName}.`
+              );
+            }
+          } catch (err) {
+            this.pushLog(
+              "warn",
+              `Kh\xF4ng th\u1EC3 tr\xEDch xu\u1EA5t kernel/initrd t\u1EEB ISO t\xF9y ch\u1EC9nh: ${err instanceof Error ? err.message : "kh\xF4ng r\xF5"}`
+            );
+          }
+        }
         this.state.imageFound = true;
         this.state.imageIntegrityOk = true;
         this.setStep("downloading_android_image", "completed", "Downloaded and verified");
         this.savePersistedMeta({ imageSha256: dl.sha256 || null });
       } else if (shouldDownloadOfficialImage) {
-        this.setStep("downloading_android_image", "running", "Resolving official Android 15 AOSP manifest");
-        this.setPhase("Downloading Android Image", "Google SDK Android 15 (AOSP)");
+        const isoPath = path10.join(IMAGES_DIR, OFFICIAL_ANDROID_X86_FILENAME);
+        this.setStep(
+          "downloading_android_image",
+          "running",
+          `Downloading Android-x86 9.0-r2 ISO (${(OFFICIAL_ANDROID_X86_SIZE_BYTES / (1024 * 1024)).toFixed(0)} MB)`
+        );
+        this.setPhase("Downloading Android Image", "Android-x86 9.0-r2 (QEMU Bootable)");
         try {
-          const manifestResp = await fetch(OFFICIAL_ANDROID_SYS_IMG_MANIFEST_URL, {
-            method: "GET",
-            headers: { "User-Agent": "MoonStudio-CloudPhone/2.0" }
-          });
-          if (!manifestResp.ok) {
-            throw new Error(`HTTP ${manifestResp.status} khi \u0111\u1ECDc manifest Google Android SDK.`);
-          }
-          const manifestXml = await manifestResp.text();
-          const preferredAbi = caps.arch === "arm64" ? "arm64-v8a" : "x86_64";
-          const asset = parseOfficialAndroid15Manifest(
-            manifestXml,
-            OFFICIAL_ANDROID_SYS_IMG_BASE_URL,
-            preferredAbi
+          this.pushLog(
+            "info",
+            `B\u1EAFt \u0111\u1EA7u t\u1EA3i Android-x86 9.0-r2 ISO ch\xEDnh th\u1EE9c (${(OFFICIAL_ANDROID_X86_SIZE_BYTES / (1024 * 1024)).toFixed(0)} MB, SHA-1: ${OFFICIAL_ANDROID_X86_SHA1.slice(0, 12)}...).`
           );
-          if (!asset) {
-            throw new Error(`Kh\xF4ng t\xECm th\u1EA5y g\xF3i Android 15 (API 35, ${preferredAbi}) h\u1EE3p l\u1EC7 trong manifest Google.`);
+          const dl = await this.downloadWithCurlOrFetch(
+            OFFICIAL_ANDROID_X86_URL,
+            isoPath,
+            "Android-x86 9.0-r2 ISO",
+            void 0,
+            12 * 60 * 1e3
+          );
+          if (!dl.ok) {
+            throw new Error(dl.error || "T\u1EA3i g\xF3i Android-x86 9.0-r2 ISO th\u1EA5t b\u1EA1i.");
+          }
+          const sha1Check = await verifySha1IfProvided(isoPath, OFFICIAL_ANDROID_X86_SHA1);
+          if (!sha1Check.ok) {
+            fs11.rmSync(isoPath, { force: true });
+            throw new Error(sha1Check.error || "X\xE1c minh SHA-1 th\u1EA5t b\u1EA1i.");
           }
           this.pushLog(
             "info",
-            `\u0110\xE3 x\xE1c \u0111\u1ECBnh ngu\u1ED3n ch\xEDnh th\u1EE9c: ${asset.displayName} (${(asset.sizeBytes / (1024 * 1024)).toFixed(1)} MB, SHA-1: ${asset.sha1.slice(0, 12)}...).`
+            `X\xE1c minh SHA-1 th\xE0nh c\xF4ng (${sha1Check.actual.slice(0, 12)}...). \u0110ang tr\xEDch xu\u1EA5t kernel & initrd.img...`
           );
-          const zipPath = path9.join(IMAGES_DIR, `android-35-${asset.abi}.zip`);
-          this.setStep(
-            "downloading_android_image",
-            "running",
-            `Downloading ${asset.displayName} via curl (${(asset.sizeBytes / (1024 * 1024)).toFixed(0)} MB)`
+          const ex = await extractFilesFromIso(isoPath, ["kernel", "initrd.img"], IMAGES_DIR);
+          if (ex.missing.length > 0) {
+            throw new Error(`Thi\u1EBFu t\u1EC7p kh\u1EDFi \u0111\u1ED9ng trong ISO Android-x86: ${ex.missing.join(", ")}`);
+          }
+          this.pushLog(
+            "info",
+            `\u0110\xE3 tr\xEDch xu\u1EA5t ${ex.extracted.map((p) => path10.basename(p)).join(", ")} \u2014 s\u1EB5n s\xE0ng kh\u1EDFi \u0111\u1ED9ng tr\u1EF1c ti\u1EBFp qua SeaBIOS & GRUB.`
           );
-          const dl = await this.downloadWithCurlOrFetch(asset.url, zipPath, asset.displayName);
-          if (!dl.ok) {
-            throw new Error(dl.error || "T\u1EA3i g\xF3i Android 15 th\u1EA5t b\u1EA1i.");
-          }
-          const sha1Check = await verifySha1IfProvided(zipPath, asset.sha1);
-          if (!sha1Check.ok) {
-            fs10.rmSync(zipPath, { force: true });
-            throw new Error(sha1Check.error || "X\xE1c minh SHA-1 th\u1EA5t b\u1EA1i.");
-          }
-          this.pushLog("info", `X\xE1c minh SHA-1 th\xE0nh c\xF4ng (${sha1Check.actual.slice(0, 12)}...). \u0110ang gi\u1EA3i n\xE9n...`);
-          const extractDir = path9.join(IMAGES_DIR, `android-35-${asset.abi}`);
-          fs10.mkdirSync(extractDir, { recursive: true });
-          const ex = await runExec("unzip", ["-o", zipPath, "-d", extractDir], 10 * 60 * 1e3);
-          fs10.rmSync(zipPath, { force: true });
-          if (!ex.ok) {
-            fs10.rmSync(extractDir, { recursive: true, force: true });
-            throw new Error(`Gi\u1EA3i n\xE9n Android 15 image th\u1EA5t b\u1EA1i: ${ex.stderr || `exit=${ex.code}`}`);
-          }
-          const abiDir = path9.join(extractDir, asset.abi);
-          const candidateSys = path9.join(abiDir, "system.img");
-          const targetSys = path9.join(IMAGES_DIR, "android-15-system.img");
-          if (fs10.existsSync(candidateSys)) {
-            fs10.renameSync(candidateSys, targetSys);
-          }
-          for (const companion of COMPANION_BOOT_FILES) {
-            const srcCompanion = path9.join(abiDir, companion);
-            if (fs10.existsSync(srcCompanion)) {
-              fs10.renameSync(srcCompanion, path9.join(IMAGES_DIR, companion));
-            }
-          }
-          fs10.rmSync(extractDir, { recursive: true, force: true });
-          const postCaps = probeHostCapabilities();
-          const postImages = postCaps.androidImagesFound.filter(isLikelyValidDiskImageFile);
-          if (postImages.length === 0) {
-            throw new Error("Kh\xF4ng t\xECm th\u1EA5y t\u1EC7p system.img h\u1EE3p l\u1EC7 sau khi gi\u1EA3i n\xE9n.");
-          }
           this.state.imageFound = true;
           this.state.imageIntegrityOk = true;
-          this.setStep("downloading_android_image", "completed", `Verified ${path9.basename(postImages[0])}`);
+          this.setStep("downloading_android_image", "completed", `Verified ${OFFICIAL_ANDROID_X86_FILENAME}`);
           this.savePersistedMeta({ imageSha256: dl.sha256 || null });
         } catch (err) {
-          this.state.lastError = err instanceof Error ? err.message : "T\u1EA3i Android 15 image ch\xEDnh th\u1EE9c th\u1EA5t b\u1EA1i.";
+          this.state.lastError = err instanceof Error ? err.message : "T\u1EA3i Android-x86 9.0-r2 ISO th\u1EA5t b\u1EA1i.";
           this.state.adminDetails = this.state.lastError;
           this.setStep("downloading_android_image", "failed", "Official image download failed");
           this.pushLog("error", this.state.lastError);
@@ -6073,16 +6301,16 @@ var QemuInstaller = class {
         }
       } else {
         this.state.lastError = null;
-        this.state.adminDetails = 'QEMU \u0111\xE3 s\u1EB5n s\xE0ng. Trong production/Docker, h\u1EC7 th\u1ED1ng t\u1EF1 \u0111\u1ED9ng t\u1EA3i Android 15 Image. T\u1EA1i ch\u1EBF \u0111\u1ED9 ph\xE1t tri\u1EC3n, nh\u1EA5n "T\u1EA3i Android 15 Image" ho\u1EB7c \u0111\u1EB7t AUTO_DOWNLOAD_ANDROID_IMAGE=true \u0111\u1EC3 t\u1EA3i ngay.';
+        this.state.adminDetails = 'QEMU \u0111\xE3 s\u1EB5n s\xE0ng. Trong Docker v\xE0 npm, h\u1EC7 th\u1ED1ng t\u1EF1 \u0111\u1ED9ng t\u1EA3i Android-x86 9.0-r2 ISO (boot tr\u1EF1c ti\u1EBFp QEMU). Nh\u1EA5n "T\u1EA3i Android Image" ho\u1EB7c \u0111\u1EB7t AUTO_DOWNLOAD_ANDROID_IMAGE=true \u0111\u1EC3 t\u1EA3i ngay.';
         this.state.hostingGuidance = "B\u1EA1n c\u0169ng c\xF3 th\u1EC3 \u0111\u1EB7t bi\u1EBFn m\xF4i tr\u01B0\u1EDDng ANDROID_IMAGE_URL ho\u1EB7c mount ./data/images khi ch\u1EA1y Docker (docker compose up -d --build).";
-        this.setStep("downloading_android_image", "pending", "Waiting for Android 15 image (.img/.qcow2)");
-        this.pushLog("info", "QEMU \u0111\xE3 s\u1EB5n s\xE0ng \u2014 \u0111ang ch\u1EDD Android 15 image trong ./data/images.");
-        this.setPhase("Waiting for Android Image", "android-15 (.img/.qcow2)");
+        this.setStep("downloading_android_image", "pending", "Waiting for Android-x86 ISO (.iso/.qcow2)");
+        this.pushLog("info", "QEMU \u0111\xE3 s\u1EB5n s\xE0ng \u2014 \u0111ang ch\u1EDD Android-x86 ISO trong ./data/images.");
+        this.setPhase("Waiting for Android Image", "android-x86_64-9.0-r2.iso");
         return;
       }
       this.setStep("configuring_runtime", "running", "Writing runtime profile");
       this.setPhase("Configuring Runtime", "qemu-runtime.json");
-      const cfgPath = path9.join(RUNTIME_DIR, "qemu-runtime.json");
+      const cfgPath = path10.join(RUNTIME_DIR, "qemu-runtime.json");
       const runtimeCfg = {
         updatedAt: (/* @__PURE__ */ new Date()).toISOString(),
         accelPriority: ["tcg", "kvm"],
@@ -6091,7 +6319,7 @@ var QemuInstaller = class {
         imagesDir: IMAGES_DIR,
         runtimeBinDir: RUNTIME_BIN_DIR
       };
-      fs10.writeFileSync(cfgPath, JSON.stringify(runtimeCfg, null, 2), "utf8");
+      fs11.writeFileSync(cfgPath, JSON.stringify(runtimeCfg, null, 2), "utf8");
       this.setStep("configuring_runtime", "completed", "TCG-first runtime configured");
       this.pushLog("info", `\u0110\xE3 l\u01B0u c\u1EA5u h\xECnh runtime t\u1EA1i ${cfgPath} (\u01B0u ti\xEAn TCG / NO KVM).`);
       this.state.tcgNotice = !verifiedQemuCaps.kvmAvailable ? "Kh\xF4ng c\xF3 /dev/kvm \u2014 CloudPhone s\u1EBD ch\u1EA1y b\u1EB1ng m\xF4 ph\u1ECFng ph\u1EA7n m\u1EC1m QEMU TCG (NO KVM)." : null;
@@ -6254,9 +6482,9 @@ var realtimeHub = new RealtimeHub();
 // server.ts
 var PORT = Number(process.env.PORT || 3e3);
 var isProd = process.env.NODE_ENV === "production";
-var UPLOAD_TMP = path10.join(DATA_DIR, "tmp_uploads");
-if (!fs11.existsSync(UPLOAD_TMP)) {
-  fs11.mkdirSync(UPLOAD_TMP, { recursive: true });
+var UPLOAD_TMP = path11.join(DATA_DIR, "tmp_uploads");
+if (!fs12.existsSync(UPLOAD_TMP)) {
+  fs12.mkdirSync(UPLOAD_TMP, { recursive: true });
 }
 var upload = multer({
   dest: UPLOAD_TMP,
@@ -7584,16 +7812,16 @@ async function bootstrapServer() {
     const rel = normalizeAndroidRelativePath(String(req.query.path || ""));
     try {
       const { resolved } = store.resolveConfinedStoragePath(vm.id, rel);
-      if (!fs11.existsSync(resolved) || !fs11.statSync(resolved).isDirectory()) {
+      if (!fs12.existsSync(resolved) || !fs12.statSync(resolved).isDirectory()) {
         res.status(404).json({ error: "Th\u01B0 m\u1EE5c kh\xF4ng t\u1ED3n t\u1EA1i." });
         return;
       }
-      const names = fs11.readdirSync(resolved, { withFileTypes: true });
+      const names = fs12.readdirSync(resolved, { withFileTypes: true });
       const entries = names.map((d) => {
-        const full = path10.join(resolved, d.name);
-        const stat = fs11.statSync(full);
+        const full = path11.join(resolved, d.name);
+        const stat = fs12.statSync(full);
         const isDir = d.isDirectory();
-        const ext = isDir ? "" : path10.extname(d.name).toLowerCase();
+        const ext = isDir ? "" : path11.extname(d.name).toLowerCase();
         return {
           name: d.name,
           path: toAndroidAbsolutePath(rel ? `${rel}/${d.name}` : d.name),
@@ -7627,7 +7855,7 @@ async function bootstrapServer() {
     );
     try {
       const { resolved } = store.resolveConfinedStoragePath(vm.id, rel);
-      fs11.mkdirSync(resolved, { recursive: true });
+      fs12.mkdirSync(resolved, { recursive: true });
       vmManager.appendLog(vm.id, "event", "info", `T\u1EA1o th\u01B0 m\u1EE5c: ${toAndroidAbsolutePath(rel)}`);
       vmManager.emitVm(vm);
       res.status(201).json({ ok: true, path: toAndroidAbsolutePath(rel) });
@@ -7642,7 +7870,7 @@ async function bootstrapServer() {
     (req, res) => {
       const { vm, error, code } = findOwnedVm(req, req.params.id);
       if (!vm) {
-        if (req.file && fs11.existsSync(req.file.path)) fs11.unlinkSync(req.file.path);
+        if (req.file && fs12.existsSync(req.file.path)) fs12.unlinkSync(req.file.path);
         res.status(code).json({ error });
         return;
       }
@@ -7657,9 +7885,9 @@ async function bootstrapServer() {
           vm.id,
           relDir ? `${relDir}/${safeName}` : safeName
         );
-        fs11.mkdirSync(path10.dirname(resolved), { recursive: true });
-        fs11.copyFileSync(req.file.path, resolved);
-        fs11.unlinkSync(req.file.path);
+        fs12.mkdirSync(path11.dirname(resolved), { recursive: true });
+        fs12.copyFileSync(req.file.path, resolved);
+        fs12.unlinkSync(req.file.path);
         const androidPath = toAndroidAbsolutePath(relDir ? `${relDir}/${safeName}` : safeName);
         vmManager.appendLog(vm.id, "event", "info", `\u0110\xE3 upload t\u1EC7p: ${androidPath} (${req.file.size} B).`);
         let apkInspection = null;
@@ -7698,7 +7926,7 @@ async function bootstrapServer() {
           apkJob
         });
       } catch (err) {
-        if (req.file && fs11.existsSync(req.file.path)) fs11.unlinkSync(req.file.path);
+        if (req.file && fs12.existsSync(req.file.path)) fs12.unlinkSync(req.file.path);
         sendSafeError(req, res, err, "upload_file", 500, "Upload th\u1EA5t b\u1EA1i.", vm.id);
       }
     }
@@ -7713,12 +7941,12 @@ async function bootstrapServer() {
     const rel = normalizeAndroidRelativePath(androidPath || "");
     try {
       const { resolved } = store.resolveConfinedStoragePath(vm.id, rel);
-      if (!fs11.existsSync(resolved) || fs11.statSync(resolved).isDirectory()) {
+      if (!fs12.existsSync(resolved) || fs12.statSync(resolved).isDirectory()) {
         res.status(404).json({ error: "Kh\xF4ng t\xECm th\u1EA5y t\u1EC7p APK." });
         return;
       }
-      const fileName = path10.basename(resolved);
-      const relDir = path10.posix.dirname(rel) === "." ? "" : path10.posix.dirname(rel);
+      const fileName = path11.basename(resolved);
+      const relDir = path11.posix.dirname(rel) === "." ? "" : path11.posix.dirname(rel);
       const job = buildApkInstallJob(vm.id, fileName, resolved, relDir);
       vmManager.appendLog(
         vm.id,
@@ -7747,11 +7975,11 @@ async function bootstrapServer() {
     const rel = normalizeAndroidRelativePath(String(req.query.path || ""));
     try {
       const { resolved } = store.resolveConfinedStoragePath(vm.id, rel);
-      if (!fs11.existsSync(resolved) || fs11.statSync(resolved).isDirectory()) {
+      if (!fs12.existsSync(resolved) || fs12.statSync(resolved).isDirectory()) {
         res.status(404).json({ error: "Kh\xF4ng t\xECm th\u1EA5y t\u1EC7p \u0111\u1EC3 t\u1EA3i v\u1EC1." });
         return;
       }
-      res.download(resolved, path10.basename(resolved));
+      res.download(resolved, path11.basename(resolved));
     } catch (err) {
       sendSafeError(req, res, err, "download_file", 400, "\u0110\u01B0\u1EDDng d\u1EABn t\u1EC7p kh\xF4ng h\u1EE3p l\u1EC7.", vm.id);
     }
@@ -7765,17 +7993,17 @@ async function bootstrapServer() {
     const { androidPath, newName } = req.body;
     const rel = normalizeAndroidRelativePath(androidPath || "");
     const safeNew = sanitizeFileName(newName || "");
-    const relDir = path10.posix.dirname(rel) === "." ? "" : path10.posix.dirname(rel);
+    const relDir = path11.posix.dirname(rel) === "." ? "" : path11.posix.dirname(rel);
     const nextRel = relDir ? `${relDir}/${safeNew}` : safeNew;
     try {
       const src = store.resolveConfinedStoragePath(vm.id, rel);
       const dst = store.resolveConfinedStoragePath(vm.id, nextRel);
-      if (!fs11.existsSync(src.resolved)) {
+      if (!fs12.existsSync(src.resolved)) {
         res.status(404).json({ error: "T\u1EC7p ho\u1EB7c th\u01B0 m\u1EE5c kh\xF4ng t\u1ED3n t\u1EA1i." });
         return;
       }
-      fs11.renameSync(src.resolved, dst.resolved);
-      vmManager.appendLog(vm.id, "event", "info", `\u0110\u1ED5i t\xEAn: ${path10.basename(src.resolved)} -> ${safeNew}`);
+      fs12.renameSync(src.resolved, dst.resolved);
+      vmManager.appendLog(vm.id, "event", "info", `\u0110\u1ED5i t\xEAn: ${path11.basename(src.resolved)} -> ${safeNew}`);
       res.json({ ok: true, newPath: toAndroidAbsolutePath(nextRel) });
     } catch (err) {
       sendSafeError(req, res, err, "rename_file", 400, "Kh\xF4ng th\u1EC3 \u0111\u1ED5i t\xEAn.", vm.id);
@@ -7794,11 +8022,11 @@ async function bootstrapServer() {
     }
     try {
       const { resolved } = store.resolveConfinedStoragePath(vm.id, rel);
-      if (!fs11.existsSync(resolved)) {
+      if (!fs12.existsSync(resolved)) {
         res.status(404).json({ error: "Kh\xF4ng t\xECm th\u1EA5y t\u1EC7p ho\u1EB7c th\u01B0 m\u1EE5c." });
         return;
       }
-      fs11.rmSync(resolved, { recursive: true, force: true });
+      fs12.rmSync(resolved, { recursive: true, force: true });
       vmManager.appendLog(vm.id, "event", "info", `\u0110\xE3 x\xF3a: ${toAndroidAbsolutePath(rel)}`);
       vmManager.emitVm(vm);
       res.json({ ok: true });
@@ -8004,10 +8232,10 @@ async function bootstrapServer() {
       actorUsername: req.user.username,
       action: "system.backup",
       targetType: "system",
-      targetId: path10.basename(file),
-      detail: `T\u1EA1o b\u1EA3n sao l\u01B0u c\u01A1 s\u1EDF d\u1EEF li\u1EC7u: ${path10.basename(file)}.`
+      targetId: path11.basename(file),
+      detail: `T\u1EA1o b\u1EA3n sao l\u01B0u c\u01A1 s\u1EDF d\u1EEF li\u1EC7u: ${path11.basename(file)}.`
     });
-    res.json({ ok: true, backupFile: path10.basename(file) });
+    res.json({ ok: true, backupFile: path11.basename(file) });
   });
   app.post("/api/appeals", (req, res) => {
     try {
@@ -8542,11 +8770,11 @@ async function bootstrapServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path10.resolve("dist");
-    const indexHtml = path10.join(distDir, "index.html");
+    const distDir = path11.resolve("dist");
+    const indexHtml = path11.join(distDir, "index.html");
     app.use(express.static(distDir));
     app.get("*", (_req, res) => {
-      if (!fs11.existsSync(indexHtml)) {
+      if (!fs12.existsSync(indexHtml)) {
         res.status(503).send("Frontend build not found. Run npm run build first.");
         return;
       }

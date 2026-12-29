@@ -73,45 +73,24 @@ COPY --from=builder /app/firebase-applet-config.json ./firebase-applet-config.js
 RUN chmod +x /app/scripts/*.sh \
     && mkdir -p /app/data/vms /app/data/images /app/data/backups /app/data/runtime /app/data/tmp_uploads /opt/moon-android-images
 
-# Default build-time preload in Docker: bake verified Android 15 AOSP image + companion boot files
-# (kernel-ranchu, ramdisk.img, vendor.img, encryptionkey.img) into /opt/moon-android-images
-# so bind-mounting ./data:/app/data never masks them. Override with --build-arg PRELOAD_ANDROID_IMAGE=0 to skip.
+# Default build-time preload in Docker: bake verified bootable Android-x86 9.0-r2 ISO
+# (SHA-1 verified, boots past SeaBIOS & GRUB on stock QEMU TCG) into /opt/moon-android-images
+# so bind-mounting ./data:/app/data never masks it.
+# If the builder network restricts/times out the 921 MB download, log a warning and continue
+# so deployment never fails — the server auto-downloads & extracts on startup / first web visit.
+# Override with --build-arg PRELOAD_ANDROID_IMAGE=0 to skip.
 RUN if [ "$PRELOAD_ANDROID_IMAGE" = "1" ]; then \
-      set -eu; \
-      ARCH="$(uname -m)"; \
-      ABI="x86_64"; \
-      if [ "$ARCH" = "aarch64" ] || [ "$ARCH" = "arm64" ]; then ABI="arm64-v8a"; fi; \
-      curl -fsSL --retry 3 -o /tmp/sys-img2-3.xml https://dl.google.com/android/repository/sys-img/android/sys-img2-3.xml; \
-      META="$(ABI="$ABI" node -e ' \
-        const fs = require("node:fs"); \
-        const xml = fs.readFileSync("/tmp/sys-img2-3.xml", "utf8"); \
-        const abi = process.env.ABI; \
-        const re = new RegExp(`<remotePackage\\s+path="system-images;android-35;default;${abi}"[^>]*>([\\s\\S]*?)<\\/remotePackage>`, "i"); \
-        const m = re.exec(xml); \
-        if (!m) process.exit(1); \
-        const u = /<url>([^<]+\.zip)<\/url>/i.exec(m[1]); \
-        const s = /<checksum\s+type="sha1">([a-f0-9]{40})<\/checksum>/i.exec(m[1]); \
-        if (!u || !s || !/^[a-zA-Z0-9._-]+\.zip$/.test(u[1].trim())) process.exit(1); \
-        console.log(`${u[1].trim()} ${s[1].toLowerCase()}`); \
-      ')"; \
-      rm -f /tmp/sys-img2-3.xml; \
-      FILE="$(echo "$META" | awk '{print $1}')"; \
-      SHA1="$(echo "$META" | awk '{print $2}')"; \
-      curl -fsSL --retry 3 -o /tmp/android-35.zip "https://dl.google.com/android/repository/sys-img/android/${FILE}"; \
-      echo "${SHA1}  /tmp/android-35.zip" | sha1sum -c -; \
-      mkdir -p /tmp/android-35-extract; \
-      unzip -qo /tmp/android-35.zip -d /tmp/android-35-extract; \
-      rm -f /tmp/android-35.zip; \
-      SRC="/tmp/android-35-extract/${ABI}"; \
-      if [ ! -f "${SRC}/system.img" ]; then \
-        FOUND_IMG="$(find /tmp/android-35-extract -maxdepth 3 -name system.img | head -n 1 || true)"; \
-        if [ -n "$FOUND_IMG" ]; then SRC="$(dirname "$FOUND_IMG")"; fi; \
+      ISO_URL="https://downloads.sourceforge.net/project/android-x86/Release%209.0/android-x86_64-9.0-r2.iso"; \
+      ISO_SHA1="1cc85b5ed7c830ff71aecf8405c7281a9c995aa0"; \
+      ISO_OUT="/opt/moon-android-images/android-x86_64-9.0-r2.iso"; \
+      if curl -fsSL --retry 3 --retry-delay 3 --connect-timeout 20 --max-time 360 -o "${ISO_OUT}.part" "${ISO_URL}" \
+         && echo "${ISO_SHA1}  ${ISO_OUT}.part" | sha1sum -c -; then \
+        mv "${ISO_OUT}.part" "${ISO_OUT}"; \
+        echo "Preloaded verified android-x86_64-9.0-r2.iso successfully."; \
+      else \
+        rm -f "${ISO_OUT}.part"; \
+        echo "WARN: Build-time Android-x86 ISO preload skipped/failed; server will auto-download on startup."; \
       fi; \
-      if [ -f "${SRC}/system.img" ]; then mv "${SRC}/system.img" /opt/moon-android-images/android-15-system.img; fi; \
-      for f in kernel-ranchu kernel-ranchu-64 kernel ramdisk.img initrd.img vendor.img encryptionkey.img; do \
-        if [ -f "${SRC}/${f}" ]; then mv "${SRC}/${f}" "/opt/moon-android-images/${f}"; fi; \
-      done; \
-      rm -rf /tmp/android-35-extract; \
     fi
 
 # Persistent volume so DB, VM disks, Android images, session secret, and runtime survive rebuilds

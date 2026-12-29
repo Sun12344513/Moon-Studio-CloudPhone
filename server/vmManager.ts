@@ -25,6 +25,7 @@ import {
 } from './adapters/runtimeAdapter.js';
 import { screenStreamService } from './adapters/screenStreamAdapter.js';
 import { probeHostCapabilities, resolveRuntimeBinary } from './hostProbe.js';
+import { extractFilesFromIso } from './isoExtractor.js';
 import { defaultVmNetworkConfig, defaultVmSensors, RUNTIME_DIR, store } from './store.js';
 
 type LogListener = (entry: LogEntry) => void;
@@ -93,7 +94,7 @@ export class VmManager {
           ownerUsername: owner?.username ?? 'MoonAdmin',
           name: 'Moon Pixel 01',
           cpuCores: 2,
-          ramMb: 2048,
+          ramMb: caps.totalRamMb <= 4096 ? 1536 : 2048,
           diskGb: 16,
           autoRestart: true,
         });
@@ -418,18 +419,20 @@ export class VmManager {
     const caps = probeHostCapabilities();
     const now = new Date().toISOString();
 
+    const primaryImage = caps.androidImagesFound[0] || '';
+    const isAndroidX86Iso = /\.iso$/i.test(primaryImage) && /android-x86/i.test(path.basename(primaryImage));
     const vm: VmInstance = {
       id,
       displayId,
       ownerId: params.ownerId,
       ownerUsername: params.ownerUsername,
       name: params.name.trim() || `Moon Pixel ${seq}`,
-      androidVersion: 'Android 15 (AOSP)',
+      androidVersion: isAndroidX86Iso ? 'Android-x86 9.0 (QEMU Bootable)' : 'Android 15 (AOSP)',
       deviceProfile: 'Pixel-style profile (1080×2400 @ 420dpi)',
       imageSourceLabel:
-        caps.androidImagesFound.length > 0
-          ? path.basename(caps.androidImagesFound[0])
-          : 'Android 15 AOSP (chưa gắn image)',
+        primaryImage
+          ? path.basename(primaryImage)
+          : 'Android-x86 9.0-r2 (chưa gắn image)',
       cpuCores: params.cpuCores,
       ramMb: params.ramMb,
       diskGb: params.diskGb,
@@ -576,6 +579,36 @@ export class VmManager {
 
     const caps = probeHostCapabilities();
     const vmRoot = store.getVmRootDir(vm.id);
+    const selectedImg = caps.androidImagesFound[0];
+    if (selectedImg && /\.iso$/i.test(selectedImg)) {
+      const imgDir = path.dirname(selectedImg);
+      const hasKernel = fs.existsSync(path.join(imgDir, 'kernel'));
+      const hasInitrd = fs.existsSync(path.join(imgDir, 'initrd.img'));
+      if (!hasKernel || !hasInitrd) {
+        try {
+          const ex = await extractFilesFromIso(selectedImg, ['kernel', 'initrd.img'], imgDir);
+          if (ex.extracted.length > 0) {
+            this.appendLog(
+              vm.id,
+              'boot',
+              'info',
+              `[${vm.displayId}] Đã tự động trích xuất ${ex.extracted.map((p) => path.basename(p)).join(', ')} từ ISO để khởi động thẳng qua SeaBIOS & GRUB.`,
+            );
+          }
+        } catch (err) {
+          this.appendLog(
+            vm.id,
+            'boot',
+            'warn',
+            `[${vm.displayId}] Không thể trích xuất kernel/initrd từ ISO: ${err instanceof Error ? err.message : 'không rõ'}.`,
+          );
+        }
+      }
+      if (/android-x86/i.test(path.basename(selectedImg))) {
+        vm.androidVersion = 'Android-x86 9.0 (QEMU Bootable)';
+        vm.imageSourceLabel = path.basename(selectedImg);
+      }
+    }
     const plan = buildQemuLaunchPlan(vm, vmRoot, caps);
     vm.runtimeMode = plan.mode;
 
@@ -585,7 +618,7 @@ export class VmManager {
       caps.tcgAvailable ? 'info' : 'warn',
       `[${vm.displayId}] QEMU=${caps.tcgAvailable ? 'OK' : 'MISSING'}, TCG(NO KVM)=${caps.tcgAvailable ? 'OK' : 'MISSING'}, KVM(optional)=${caps.kvmAvailable ? 'AVAILABLE' : 'NOT_PRESENT'}, Image=${caps.androidImagesFound.length > 0 ? 'OK' : 'MISSING'}.`,
     );
-    if (plan.mode !== 'unavailable' && plan.reason.includes('SeaBIOS')) {
+    if (plan.mode !== 'unavailable' && plan.reason.includes('SeaBIOS') && !plan.reason.includes('bỏ qua SeaBIOS')) {
       this.appendLog(vm.id, 'qemu', 'warn', `[${vm.displayId}] ${plan.reason}`);
     }
 

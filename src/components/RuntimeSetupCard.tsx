@@ -39,7 +39,7 @@ const STEP_LABELS: Record<QemuSetupStepId, { vi: string; en: string }> = {
   downloading_qemu: { vi: 'Tải QEMU', en: 'Downloading QEMU' },
   installing_qemu: { vi: 'Cài đặt QEMU', en: 'Installing QEMU' },
   verifying_qemu: { vi: 'Xác minh QEMU', en: 'Verifying QEMU' },
-  downloading_android_image: { vi: 'Tải Android 15 Image', en: 'Downloading Android Image' },
+  downloading_android_image: { vi: 'Tải Android-x86 Image', en: 'Downloading Android Image' },
   configuring_runtime: { vi: 'Cấu hình Runtime', en: 'Configuring Runtime' },
   ready: { vi: 'Sẵn sàng', en: 'Ready' },
 };
@@ -75,8 +75,9 @@ function localizeStepDetail(detail: string | null, isEn: boolean): string | null
     'Not required in this environment': 'Không bắt buộc trên môi trường này',
     'QEMU already installed': 'QEMU đã được cài đặt',
     'Optional ADB skipped (no root privileges)': 'Bỏ qua ADB tùy chọn (không cần root)',
-    'Waiting for Android 15 image (.img/.qcow2)': 'Đang chờ tệp Android 15 (.img/.qcow2)',
-    'Android image file not present': 'Chưa có tệp Android 15 image',
+    'Waiting for Android-x86 ISO (.iso/.qcow2)': 'Đang chờ tệp Android-x86 ISO (.iso/.qcow2)',
+    'Waiting for Android 15 image (.img/.qcow2)': 'Đang chờ tệp Android image (.iso/.img/.qcow2)',
+    'Android image file not present': 'Chưa có tệp Android image',
     'Completed': 'Hoàn tất',
     'Preparing...': 'Đang chuẩn bị...',
     'Waiting for server runtime': 'Đang chờ runtime máy chủ',
@@ -199,7 +200,7 @@ export function RuntimeSetupCard({ user, onStatusChange }: RuntimeSetupCardProps
       setActionError(
         err instanceof Error
           ? err.message
-          : tr('Không thể bắt đầu tải Android 15 image.', 'Unable to start official Android 15 image download.'),
+          : tr('Không thể bắt đầu tải Android-x86 ISO.', 'Unable to start Android-x86 ISO download.'),
       );
     } finally {
       setDownloadingImage(false);
@@ -273,7 +274,7 @@ export function RuntimeSetupCard({ user, onStatusChange }: RuntimeSetupCardProps
                 {isReady
                   ? tr('Runtime CloudPhone đã sẵn sàng', 'CloudPhone Runtime Ready')
                   : isWaitingImage
-                    ? tr('QEMU đã sẵn sàng — Chờ Android 15 Image', 'QEMU Ready — Waiting for Android 15 Image')
+                    ? tr('QEMU đã sẵn sàng — Chờ Android-x86 ISO', 'QEMU Ready — Waiting for Android-x86 ISO')
                     : isFailed
                       ? isAdmin
                         ? tr('Cài đặt thất bại — Runtime máy chủ cần kiểm tra', 'Installation Failed — Server runtime needs attention')
@@ -323,8 +324,8 @@ export function RuntimeSetupCard({ user, onStatusChange }: RuntimeSetupCardProps
                 {setup.externalWorkerConfigured
                   ? tr('Đã kết nối VM Worker riêng biệt. Nhấn "Khởi động CloudPhone" để bắt đầu.', 'Connected to isolated VM Worker. Click "Start CloudPhone" to launch.')
                   : setup.kvmAvailable
-                    ? tr('QEMU và Android 15 image đã sẵn sàng với tăng tốc KVM.', 'QEMU and Android 15 image are ready with KVM acceleration.')
-                    : tr('QEMU TCG (NO KVM) và Android 15 image đã sẵn sàng.', 'QEMU TCG (NO KVM) and Android 15 image are ready.')}
+                    ? tr('QEMU và Android-x86 ISO đã sẵn sàng với tăng tốc KVM.', 'QEMU and Android-x86 ISO are ready with KVM acceleration.')
+                    : tr('QEMU TCG (NO KVM) và Android-x86 ISO đã sẵn sàng.', 'QEMU TCG (NO KVM) and Android-x86 ISO are ready.')}
               </p>
             )}
 
@@ -332,12 +333,12 @@ export function RuntimeSetupCard({ user, onStatusChange }: RuntimeSetupCardProps
               <p className="text-xs leading-relaxed text-[#4B5563] dark:text-slate-300">
                 {isAdmin
                   ? tr(
-                      'QEMU đã sẵn sàng. Hệ thống sẽ tự động tải Android 15 Image ngay khi mở web (cả Docker và npm), hoặc bạn có thể nhấn "Tải Android 15 Image" để bắt đầu lại ngay.',
-                      'QEMU is ready. Android 15 Image auto-downloads when the web app opens (both Docker and npm), or click "Download Android 15 Image" to start now.',
+                      'QEMU đã sẵn sàng. Hệ thống tự động tải Android-x86 9.0-r2 ISO (boot thẳng qua SeaBIOS & GRUB), hoặc nhấn "Tải Android-x86 ISO" để bắt đầu lại ngay.',
+                      'QEMU is ready. Android-x86 9.0-r2 ISO (direct QEMU boot) auto-downloads when the web app opens, or click "Download Android-x86 ISO" to start now.',
                     )
                   : tr(
-                      'Máy chủ đã chuẩn bị xong QEMU và tự động tải Android 15 Image ngay khi mở web — Dashboard, tài khoản, Docs và Support vẫn hoạt động đầy đủ.',
-                      'QEMU is ready on this server and Android 15 Image downloads automatically on web launch — Dashboard, accounts, Docs, and Support remain fully available.',
+                      'Máy chủ đã chuẩn bị xong QEMU và tự động tải Android-x86 9.0-r2 ISO ngay khi mở web — Dashboard, tài khoản, Docs và Support vẫn hoạt động đầy đủ.',
+                      'QEMU is ready on this server and Android-x86 9.0-r2 ISO downloads automatically on web launch — Dashboard, accounts, Docs, and Support remain fully available.',
                     )}
               </p>
             )}
@@ -416,7 +417,7 @@ export function RuntimeSetupCard({ user, onStatusChange }: RuntimeSetupCardProps
                 <span>
                   {downloadingImage
                     ? tr('Đang bắt đầu...', 'Starting...')
-                    : tr('Tải Android 15 Image', 'Download Android 15 Image')}
+                    : tr('Tải Android-x86 ISO', 'Download Android-x86 ISO')}
                 </span>
               </button>
             )}

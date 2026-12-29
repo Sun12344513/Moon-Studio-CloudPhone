@@ -296,3 +296,11 @@ test('tryCopyPreloadedImages copies valid image and companion boot files only wh
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('OFFICIAL_ANDROID_X86 constants point to safe HTTPS ISO URL with valid SHA-1', async () => {
+  const mod = await import('./qemuInstaller.js');
+  assert.equal(isSafeDownloadUrl(mod.OFFICIAL_ANDROID_X86_URL), true);
+  assert.equal(mod.OFFICIAL_ANDROID_X86_FILENAME, 'android-x86_64-9.0-r2.iso');
+  assert.match(mod.OFFICIAL_ANDROID_X86_SHA1, /^[a-f0-9]{40}$/);
+  assert.equal(mod.OFFICIAL_ANDROID_X86_SHA1, '1cc85b5ed7c830ff71aecf8405c7281a9c995aa0');
+});

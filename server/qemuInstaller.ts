@@ -14,6 +14,7 @@ import type {
 } from '../src/shared/types.js';
 import { isSafeProviderUrl } from './adapters/proxyAdapter.js';
 import { isLikelyValidDiskImageFile, probeHostCapabilities, resolveRuntimeBinary } from './hostProbe.js';
+import { extractFilesFromIso } from './isoExtractor.js';
 import { IMAGES_DIR, RUNTIME_DIR } from './store.js';
 
 const MAX_SETUP_LOGS = 200;
@@ -200,6 +201,12 @@ export async function verifySha256IfProvided(
   }
   return { ok: true, actual };
 }
+
+export const OFFICIAL_ANDROID_X86_URL =
+  'https://downloads.sourceforge.net/project/android-x86/Release%209.0/android-x86_64-9.0-r2.iso';
+export const OFFICIAL_ANDROID_X86_SHA1 = '1cc85b5ed7c830ff71aecf8405c7281a9c995aa0';
+export const OFFICIAL_ANDROID_X86_FILENAME = 'android-x86_64-9.0-r2.iso';
+export const OFFICIAL_ANDROID_X86_SIZE_BYTES = 965_738_496;
 
 export const OFFICIAL_ANDROID_SYS_IMG_MANIFEST_URL =
   'https://dl.google.com/android/repository/sys-img/android/sys-img2-3.xml';
@@ -707,7 +714,7 @@ class QemuInstaller {
         shouldAutoDownloadAndroidImage()
       ) {
         this.autoDownloadAttemptedOnVisit = true;
-        this.pushLog('info', 'Tự động tải Android 15 Image khi người dùng mở giao diện web (chế độ npm).');
+        this.pushLog('info', 'Tự động tải Android-x86 9.0-r2 ISO (QEMU bootable) khi người dùng mở giao diện web (chế độ npm).');
         return this.startSetup({ downloadOfficialImage: true });
       }
       return inspected;
@@ -876,6 +883,7 @@ class QemuInstaller {
     destPath: string,
     componentLabel: string,
     expectedSha256?: string,
+    timeoutMs = 5 * 60 * 1000,
   ): Promise<{ ok: boolean; error?: string; sha256?: string }> {
     if (!isSafeDownloadUrl(url)) {
       return {
@@ -893,7 +901,7 @@ class QemuInstaller {
       const curlRes = await runExec(
         'curl',
         ['-fsSL', '--retry', '3', '--retry-delay', '2', '-C', '-', '-o', partPath, url],
-        5 * 60 * 1000,
+        timeoutMs,
       );
       if (curlRes.ok && fs.existsSync(partPath)) {
         const verify = await verifySha256IfProvided(partPath, expectedSha256);
@@ -1261,7 +1269,7 @@ class QemuInstaller {
       if (preloadedCopied.length > 0) {
         this.pushLog(
           'info',
-          `Đã tự động sao chép Android 15 image từ Docker preload: ${preloadedCopied.map((p) => path.basename(p)).join(', ')}`,
+          `Đã tự động sao chép Android image từ Docker preload: ${preloadedCopied.map((p) => path.basename(p)).join(', ')}`,
         );
       }
       const postPreloadCaps = preloadedCopied.length > 0 ? probeHostCapabilities() : verifiedQemuCaps;
@@ -1269,22 +1277,44 @@ class QemuInstaller {
       const shouldDownloadOfficialImage =
         options.downloadOfficialImage ?? shouldAutoDownloadAndroidImage();
       if (validImages.length > 0) {
+        const primary = validImages[0];
+        if (/\.iso$/i.test(primary)) {
+          const imgDir = path.dirname(primary);
+          if (!fs.existsSync(path.join(imgDir, 'kernel')) || !fs.existsSync(path.join(imgDir, 'initrd.img'))) {
+            try {
+              const ex = await extractFilesFromIso(primary, ['kernel', 'initrd.img'], imgDir);
+              if (ex.extracted.length > 0) {
+                this.pushLog(
+                  'info',
+                  `Đã tự động trích xuất ${ex.extracted.map((p) => path.basename(p)).join(', ')} từ ${path.basename(primary)}.`,
+                );
+              }
+            } catch (err) {
+              this.pushLog(
+                'warn',
+                `Chưa trích xuất được kernel/initrd từ ISO: ${err instanceof Error ? err.message : 'không rõ'}`,
+              );
+            }
+          }
+        }
         this.state.imageFound = true;
         this.state.imageIntegrityOk = true;
-        this.setStep('downloading_android_image', 'skipped', `Found ${path.basename(validImages[0])}`);
-        this.pushLog('info', `Đã có Android 15 Image hợp lệ: ${path.basename(validImages[0])}`);
+        this.setStep('downloading_android_image', 'skipped', `Found ${path.basename(primary)}`);
+        this.pushLog('info', `Đã có Android Image hợp lệ: ${path.basename(primary)}`);
       } else if (imageUrl) {
-        this.setStep('downloading_android_image', 'running', 'Downloading Android 15 image on server');
-        this.setPhase('Downloading Android Image', 'android-15-aosp.img');
-        const targetFile = path.join(IMAGES_DIR, 'android-15-aosp.img');
+        const isIsoUrl = /\.iso(\?|$)/i.test(imageUrl);
+        const targetName = isIsoUrl ? 'custom-android.iso' : 'android-custom.img';
+        this.setStep('downloading_android_image', 'running', `Downloading ${targetName} on server`);
+        this.setPhase('Downloading Android Image', targetName);
+        const targetFile = path.join(IMAGES_DIR, targetName);
         const dl = await this.downloadFileWithProgress(
           imageUrl,
           targetFile,
-          'Android 15 AOSP Image',
+          'Android Image',
           process.env.ANDROID_IMAGE_SHA256,
         );
         if (!dl.ok) {
-          this.state.lastError = dl.error || 'Tải Android 15 Image thất bại.';
+          this.state.lastError = dl.error || 'Tải Android Image thất bại.';
           this.state.adminDetails = this.state.lastError;
           this.setStep('downloading_android_image', 'failed', 'Image download failed');
           this.pushLog('error', this.state.lastError);
@@ -1293,92 +1323,79 @@ class QemuInstaller {
         }
         if (!isLikelyValidDiskImageFile(targetFile)) {
           fs.rmSync(targetFile, { force: true });
-          this.state.lastError = 'Tệp Android 15 Image vừa tải không hợp lệ.';
+          this.state.lastError = 'Tệp Android Image vừa tải không hợp lệ.';
           this.state.adminDetails = this.state.lastError;
           this.setStep('downloading_android_image', 'failed', 'Downloaded image failed validation');
           this.pushLog('error', this.state.lastError);
           this.setPhase('Installation Failed');
           return;
         }
+        if (isIsoUrl) {
+          try {
+            const ex = await extractFilesFromIso(targetFile, ['kernel', 'initrd.img'], IMAGES_DIR);
+            if (ex.extracted.length > 0) {
+              this.pushLog(
+                'info',
+                `Đã trích xuất ${ex.extracted.map((p) => path.basename(p)).join(', ')} từ ${targetName}.`,
+              );
+            }
+          } catch (err) {
+            this.pushLog(
+              'warn',
+              `Không thể trích xuất kernel/initrd từ ISO tùy chỉnh: ${err instanceof Error ? err.message : 'không rõ'}`,
+            );
+          }
+        }
         this.state.imageFound = true;
         this.state.imageIntegrityOk = true;
         this.setStep('downloading_android_image', 'completed', 'Downloaded and verified');
         this.savePersistedMeta({ imageSha256: dl.sha256 || null });
       } else if (shouldDownloadOfficialImage) {
-        this.setStep('downloading_android_image', 'running', 'Resolving official Android 15 AOSP manifest');
-        this.setPhase('Downloading Android Image', 'Google SDK Android 15 (AOSP)');
+        const isoPath = path.join(IMAGES_DIR, OFFICIAL_ANDROID_X86_FILENAME);
+        this.setStep(
+          'downloading_android_image',
+          'running',
+          `Downloading Android-x86 9.0-r2 ISO (${(OFFICIAL_ANDROID_X86_SIZE_BYTES / (1024 * 1024)).toFixed(0)} MB)`,
+        );
+        this.setPhase('Downloading Android Image', 'Android-x86 9.0-r2 (QEMU Bootable)');
         try {
-          const manifestResp = await fetch(OFFICIAL_ANDROID_SYS_IMG_MANIFEST_URL, {
-            method: 'GET',
-            headers: { 'User-Agent': 'MoonStudio-CloudPhone/2.0' },
-          });
-          if (!manifestResp.ok) {
-            throw new Error(`HTTP ${manifestResp.status} khi đọc manifest Google Android SDK.`);
-          }
-          const manifestXml = await manifestResp.text();
-          const preferredAbi = caps.arch === 'arm64' ? 'arm64-v8a' : 'x86_64';
-          const asset = parseOfficialAndroid15Manifest(
-            manifestXml,
-            OFFICIAL_ANDROID_SYS_IMG_BASE_URL,
-            preferredAbi,
+          this.pushLog(
+            'info',
+            `Bắt đầu tải Android-x86 9.0-r2 ISO chính thức (${(OFFICIAL_ANDROID_X86_SIZE_BYTES / (1024 * 1024)).toFixed(0)} MB, SHA-1: ${OFFICIAL_ANDROID_X86_SHA1.slice(0, 12)}...).`,
           );
-          if (!asset) {
-            throw new Error(`Không tìm thấy gói Android 15 (API 35, ${preferredAbi}) hợp lệ trong manifest Google.`);
+          const dl = await this.downloadWithCurlOrFetch(
+            OFFICIAL_ANDROID_X86_URL,
+            isoPath,
+            'Android-x86 9.0-r2 ISO',
+            undefined,
+            12 * 60 * 1000,
+          );
+          if (!dl.ok) {
+            throw new Error(dl.error || 'Tải gói Android-x86 9.0-r2 ISO thất bại.');
+          }
+          const sha1Check = await verifySha1IfProvided(isoPath, OFFICIAL_ANDROID_X86_SHA1);
+          if (!sha1Check.ok) {
+            fs.rmSync(isoPath, { force: true });
+            throw new Error(sha1Check.error || 'Xác minh SHA-1 thất bại.');
           }
           this.pushLog(
             'info',
-            `Đã xác định nguồn chính thức: ${asset.displayName} (${(asset.sizeBytes / (1024 * 1024)).toFixed(1)} MB, SHA-1: ${asset.sha1.slice(0, 12)}...).`,
+            `Xác minh SHA-1 thành công (${sha1Check.actual.slice(0, 12)}...). Đang trích xuất kernel & initrd.img...`,
           );
-          const zipPath = path.join(IMAGES_DIR, `android-35-${asset.abi}.zip`);
-          this.setStep(
-            'downloading_android_image',
-            'running',
-            `Downloading ${asset.displayName} via curl (${(asset.sizeBytes / (1024 * 1024)).toFixed(0)} MB)`,
+          const ex = await extractFilesFromIso(isoPath, ['kernel', 'initrd.img'], IMAGES_DIR);
+          if (ex.missing.length > 0) {
+            throw new Error(`Thiếu tệp khởi động trong ISO Android-x86: ${ex.missing.join(', ')}`);
+          }
+          this.pushLog(
+            'info',
+            `Đã trích xuất ${ex.extracted.map((p) => path.basename(p)).join(', ')} — sẵn sàng khởi động trực tiếp qua SeaBIOS & GRUB.`,
           );
-          const dl = await this.downloadWithCurlOrFetch(asset.url, zipPath, asset.displayName);
-          if (!dl.ok) {
-            throw new Error(dl.error || 'Tải gói Android 15 thất bại.');
-          }
-          const sha1Check = await verifySha1IfProvided(zipPath, asset.sha1);
-          if (!sha1Check.ok) {
-            fs.rmSync(zipPath, { force: true });
-            throw new Error(sha1Check.error || 'Xác minh SHA-1 thất bại.');
-          }
-          this.pushLog('info', `Xác minh SHA-1 thành công (${sha1Check.actual.slice(0, 12)}...). Đang giải nén...`);
-          const extractDir = path.join(IMAGES_DIR, `android-35-${asset.abi}`);
-          fs.mkdirSync(extractDir, { recursive: true });
-          const ex = await runExec('unzip', ['-o', zipPath, '-d', extractDir], 10 * 60 * 1000);
-          fs.rmSync(zipPath, { force: true });
-          if (!ex.ok) {
-            fs.rmSync(extractDir, { recursive: true, force: true });
-            throw new Error(`Giải nén Android 15 image thất bại: ${ex.stderr || `exit=${ex.code}`}`);
-          }
-          // Move system.img AND companion boot artifacts (kernel-ranchu, ramdisk.img, vendor.img)
-          // to IMAGES_DIR so QEMU boots Android kernel directly AND disk usage stays minimal
-          const abiDir = path.join(extractDir, asset.abi);
-          const candidateSys = path.join(abiDir, 'system.img');
-          const targetSys = path.join(IMAGES_DIR, 'android-15-system.img');
-          if (fs.existsSync(candidateSys)) {
-            fs.renameSync(candidateSys, targetSys);
-          }
-          for (const companion of COMPANION_BOOT_FILES) {
-            const srcCompanion = path.join(abiDir, companion);
-            if (fs.existsSync(srcCompanion)) {
-              fs.renameSync(srcCompanion, path.join(IMAGES_DIR, companion));
-            }
-          }
-          fs.rmSync(extractDir, { recursive: true, force: true });
-          const postCaps = probeHostCapabilities();
-          const postImages = postCaps.androidImagesFound.filter(isLikelyValidDiskImageFile);
-          if (postImages.length === 0) {
-            throw new Error('Không tìm thấy tệp system.img hợp lệ sau khi giải nén.');
-          }
           this.state.imageFound = true;
           this.state.imageIntegrityOk = true;
-          this.setStep('downloading_android_image', 'completed', `Verified ${path.basename(postImages[0])}`);
+          this.setStep('downloading_android_image', 'completed', `Verified ${OFFICIAL_ANDROID_X86_FILENAME}`);
           this.savePersistedMeta({ imageSha256: dl.sha256 || null });
         } catch (err) {
-          this.state.lastError = err instanceof Error ? err.message : 'Tải Android 15 image chính thức thất bại.';
+          this.state.lastError = err instanceof Error ? err.message : 'Tải Android-x86 9.0-r2 ISO thất bại.';
           this.state.adminDetails = this.state.lastError;
           this.setStep('downloading_android_image', 'failed', 'Official image download failed');
           this.pushLog('error', this.state.lastError);
@@ -1388,12 +1405,12 @@ class QemuInstaller {
       } else {
         this.state.lastError = null;
         this.state.adminDetails =
-          'QEMU đã sẵn sàng. Trong production/Docker, hệ thống tự động tải Android 15 Image. Tại chế độ phát triển, nhấn "Tải Android 15 Image" hoặc đặt AUTO_DOWNLOAD_ANDROID_IMAGE=true để tải ngay.';
+          'QEMU đã sẵn sàng. Trong Docker và npm, hệ thống tự động tải Android-x86 9.0-r2 ISO (boot trực tiếp QEMU). Nhấn "Tải Android Image" hoặc đặt AUTO_DOWNLOAD_ANDROID_IMAGE=true để tải ngay.';
         this.state.hostingGuidance =
           'Bạn cũng có thể đặt biến môi trường ANDROID_IMAGE_URL hoặc mount ./data/images khi chạy Docker (docker compose up -d --build).';
-        this.setStep('downloading_android_image', 'pending', 'Waiting for Android 15 image (.img/.qcow2)');
-        this.pushLog('info', 'QEMU đã sẵn sàng — đang chờ Android 15 image trong ./data/images.');
-        this.setPhase('Waiting for Android Image', 'android-15 (.img/.qcow2)');
+        this.setStep('downloading_android_image', 'pending', 'Waiting for Android-x86 ISO (.iso/.qcow2)');
+        this.pushLog('info', 'QEMU đã sẵn sàng — đang chờ Android-x86 ISO trong ./data/images.');
+        this.setPhase('Waiting for Android Image', 'android-x86_64-9.0-r2.iso');
         return;
       }
 

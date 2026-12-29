@@ -124,29 +124,37 @@ export function detectAndroidBootArtifacts(imagePath: string): AndroidBootArtifa
   const dir = path.dirname(imagePath);
 
   const searchDirs: string[] = [dir];
-  try {
-    if (fs.existsSync(dir)) {
-      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-        if (entry.isDirectory() && /^android-35-/i.test(entry.name)) {
-          const sub = path.join(dir, entry.name);
-          searchDirs.push(sub);
-          for (const inner of fs.readdirSync(sub, { withFileTypes: true })) {
-            if (inner.isDirectory()) searchDirs.push(path.join(sub, inner.name));
+  if (ext !== '.iso') {
+    try {
+      if (fs.existsSync(dir)) {
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+          if (entry.isDirectory() && /^android-35-/i.test(entry.name)) {
+            const sub = path.join(dir, entry.name);
+            searchDirs.push(sub);
+            for (const inner of fs.readdirSync(sub, { withFileTypes: true })) {
+              if (inner.isDirectory()) searchDirs.push(path.join(sub, inner.name));
+            }
           }
         }
       }
+    } catch {
+      // ignore scan failures
     }
-  } catch {
-    // ignore scan failures
   }
 
   const kernelCandidates: string[] = [];
   const ramdiskCandidates: string[] = [];
   const vendorCandidates: string[] = [];
   for (const d of searchDirs) {
-    kernelCandidates.push(path.join(d, 'kernel-ranchu'), path.join(d, 'kernel-ranchu-64'), path.join(d, 'kernel'));
-    ramdiskCandidates.push(path.join(d, 'ramdisk.img'), path.join(d, 'initrd.img'));
-    vendorCandidates.push(path.join(d, 'vendor.img'));
+    if (ext === '.iso') {
+      // For bootable ISOs (Android-x86/BlissOS), prefer ISO-extracted kernel & initrd.img — never pick Ranchu artifacts
+      kernelCandidates.push(path.join(d, 'kernel'), path.join(d, 'android-x86-kernel'));
+      ramdiskCandidates.push(path.join(d, 'initrd.img'), path.join(d, 'android-x86-initrd.img'));
+    } else {
+      kernelCandidates.push(path.join(d, 'kernel-ranchu'), path.join(d, 'kernel-ranchu-64'), path.join(d, 'kernel'));
+      ramdiskCandidates.push(path.join(d, 'ramdisk.img'), path.join(d, 'initrd.img'));
+      vendorCandidates.push(path.join(d, 'vendor.img'));
+    }
   }
 
   return {
@@ -201,7 +209,7 @@ export function buildQemuLaunchPlan(
       binary: null,
       args: [],
       reason:
-        'QEMU đã sẵn sàng nhưng chưa tìm thấy tệp image Android 15 AOSP (.img/.qcow2) trong thư mục images.',
+        'QEMU đã sẵn sàng nhưng chưa tìm thấy tệp Android image bootable (.iso/.qcow2/.img) trong thư mục images.',
       errorCode: 'MS-VM-001',
     };
   }
@@ -235,7 +243,15 @@ export function buildQemuLaunchPlan(
   const vncDisplay = Math.max(0, vncPort - 5900);
   const artifacts = detectAndroidBootArtifacts(imagePath);
   const imgExt = path.extname(imagePath).toLowerCase();
+  const isIsoDirectBoot = imgExt === '.iso' && Boolean(artifacts.kernelPath && artifacts.ramdiskPath);
   const driveFormat = imgExt === '.qcow2' ? 'qcow2' : 'raw';
+  let effectiveRamMb = vm.ramMb;
+  if (caps.totalRamMb > 0 && caps.totalRamMb <= 4096 && caps.freeRamMb > 0 && vm.ramMb > 1024) {
+    const safeCap = Math.max(1024, Math.floor((caps.freeRamMb - 768) / 128) * 128);
+    if (safeCap < effectiveRamMb) {
+      effectiveRamMb = safeCap;
+    }
+  }
 
   const args: string[] = [];
   if (options?.biosDir && fs.existsSync(options.biosDir)) {
@@ -244,17 +260,20 @@ export function buildQemuLaunchPlan(
 
   args.push(
     '-name', vm.displayId,
-    '-m', String(vm.ramMb),
+    '-m', String(effectiveRamMb),
     '-smp', String(vm.cpuCores),
   );
 
   if (imgExt === '.iso') {
-    args.push('-cdrom', imagePath, '-boot', 'd');
+    args.push('-cdrom', imagePath);
+    if (!isIsoDirectBoot) {
+      args.push('-boot', 'd');
+    }
   } else {
     args.push('-drive', `file=${imagePath},format=${driveFormat},if=virtio,readonly=on`);
   }
 
-  if (artifacts.vendorPath) {
+  if (artifacts.vendorPath && imgExt !== '.iso') {
     args.push('-drive', `file=${artifacts.vendorPath},format=raw,if=virtio,readonly=on`);
   }
 
@@ -262,7 +281,21 @@ export function buildQemuLaunchPlan(
     args.push('-drive', `file=${diskPath},format=qcow2,if=virtio`);
   }
 
-  if (artifacts.kernelPath && artifacts.ramdiskPath) {
+  if (isIsoDirectBoot && artifacts.kernelPath && artifacts.ramdiskPath) {
+    if (caps.qemuX86Available) {
+      args.push('-machine', 'q35');
+    }
+    args.push(
+      '-no-reboot',
+      '-device', 'virtio-rng-pci',
+      '-device', 'virtio-keyboard-pci',
+      '-device', 'virtio-tablet-pci',
+      '-kernel', artifacts.kernelPath,
+      '-initrd', artifacts.ramdiskPath,
+      // Direct boot Android-x86 / BlissOS ISO: bypasses SeaBIOS disk errors and GRUB menu completely
+      '-append', 'root=/dev/ram0 androidboot.selinux=permissive androidboot.hardware=android_x86_64 SRC= DATA= HWACCEL=0 nomodeset vga=788 console=ttyS0,115200n8 console=tty0',
+    );
+  } else if (artifacts.kernelPath && artifacts.ramdiskPath) {
     if (caps.qemuX86Available) {
       args.push('-machine', 'q35');
     }
@@ -287,7 +320,7 @@ export function buildQemuLaunchPlan(
   }
 
   if (caps.qemuX86Available) {
-    args.push('-vga', 'virtio');
+    args.push('-vga', isIsoDirectBoot ? 'std' : 'virtio');
   } else {
     args.push('-device', 'virtio-gpu-pci');
   }
@@ -317,7 +350,9 @@ export function buildQemuLaunchPlan(
   let reason = useKvm
     ? 'Chạy QEMU với tăng tốc phần cứng KVM tùy chọn.'
     : 'Chạy QEMU ở chế độ TCG (NO KVM) tương thích đa nền tảng.';
-  if (!artifacts.isIsoOrQcow2 && !artifacts.hasBootSector && (!artifacts.kernelPath || !artifacts.ramdiskPath)) {
+  if (isIsoDirectBoot) {
+    reason += ' Khởi động trực tiếp kernel/initrd từ ISO Android-x86 (bỏ qua SeaBIOS & GRUB).';
+  } else if (!artifacts.isIsoOrQcow2 && !artifacts.hasBootSector && (!artifacts.kernelPath || !artifacts.ramdiskPath)) {
     reason +=
       ' Lưu ý: tệp image raw này thiếu bootloader và thiếu kernel-ranchu/ramdisk.img đi kèm — SeaBIOS có thể dừng ở "Booting from Hard Disk...". Hãy dùng image bootable (.iso/.qcow2 Android-x86/BlissOS) hoặc đặt đầy đủ kernel-ranchu + ramdisk.img cùng thư mục image.';
   } else if (artifacts.kernelPath && path.basename(artifacts.kernelPath).includes('ranchu')) {

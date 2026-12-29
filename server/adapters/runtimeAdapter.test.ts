@@ -333,3 +333,62 @@ test('detectAndroidBootArtifacts and buildQemuLaunchPlan wire -kernel/-initrd an
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('buildQemuLaunchPlan boots Android-x86 ISO directly with kernel/initrd, virtio input, and -vga std (never mixes Ranchu)', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'moon-ax86-'));
+  const isoPath = path.join(tmpDir, 'android-x86_64-9.0-r2.iso');
+  const kernelPath = path.join(tmpDir, 'kernel');
+  const initrdPath = path.join(tmpDir, 'initrd.img');
+  const ranchuKernel = path.join(tmpDir, 'kernel-ranchu');
+  const ranchuVendor = path.join(tmpDir, 'vendor.img');
+  fs.writeFileSync(isoPath, Buffer.alloc(4096, 0));
+  fs.writeFileSync(kernelPath, Buffer.from('ax86-kernel'));
+  fs.writeFileSync(initrdPath, Buffer.from('ax86-initrd'));
+  fs.writeFileSync(ranchuKernel, Buffer.from('ranchu-kernel'));
+  fs.writeFileSync(ranchuVendor, Buffer.from('ranchu-vendor'));
+
+  try {
+    const artifacts = detectAndroidBootArtifacts(isoPath);
+    assert.equal(artifacts.kernelPath, kernelPath);
+    assert.equal(artifacts.ramdiskPath, initrdPath);
+    assert.equal(artifacts.vendorPath, null);
+
+    const plan = buildQemuLaunchPlan(makeVm(), tmpDir, makeCaps({ androidImagesFound: [isoPath] }));
+    assert.equal(plan.args.includes('-cdrom'), true);
+    assert.equal(plan.args.includes(isoPath), true);
+    assert.equal(plan.args.includes('-boot'), false);
+    assert.equal(plan.args.includes('-kernel'), true);
+    assert.equal(plan.args.includes(kernelPath), true);
+    assert.equal(plan.args.includes('-initrd'), true);
+    assert.equal(plan.args.includes(initrdPath), true);
+    assert.equal(plan.args.includes('virtio-keyboard-pci'), true);
+    assert.equal(plan.args.includes('virtio-tablet-pci'), true);
+    assert.equal(plan.args.includes('std'), true);
+    assert.equal(plan.args.some((a) => a.includes('androidboot.hardware=android_x86_64')), true);
+    assert.equal(plan.args.some((a) => a.includes('ranchu')), false);
+    assert.equal(plan.args.some((a) => a.includes(ranchuVendor)), false);
+    assert.equal(plan.reason.includes('bỏ qua SeaBIOS & GRUB'), true);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('buildQemuLaunchPlan clamps -m safely in tight <=4GB containers while keeping full RAM on larger hosts', () => {
+  const tightPlan = buildQemuLaunchPlan(
+    makeVm({ ramMb: 2048 }),
+    '/tmp/vm-tight',
+    makeCaps({ totalRamMb: 4096, freeRamMb: 2000 }),
+  );
+  const tightMIdx = tightPlan.args.indexOf('-m');
+  assert.ok(tightMIdx >= 0);
+  const tightRam = Number(tightPlan.args[tightMIdx + 1]);
+  assert.ok(tightRam >= 1024 && tightRam <= 1280, `Expected clamped RAM in 1024..1280, got ${tightRam}`);
+
+  const spaciousPlan = buildQemuLaunchPlan(
+    makeVm({ ramMb: 2048 }),
+    '/tmp/vm-spacious',
+    makeCaps({ totalRamMb: 8192, freeRamMb: 4096 }),
+  );
+  const spaciousMIdx = spaciousPlan.args.indexOf('-m');
+  assert.equal(spaciousPlan.args[spaciousMIdx + 1], '2048');
+});

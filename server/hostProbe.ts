@@ -116,7 +116,16 @@ function findAndroidImages(): string[] {
       }
     }
   }
-  return found;
+  // Prefer bootable Android-x86/BlissOS .iso and .qcow2 images over raw SDK .img files
+  const score = (p: string): number => {
+    if (configured && p === configured) return 0;
+    const lower = path.basename(p).toLowerCase();
+    if (lower.endsWith('.iso') && /android-x86|bliss/i.test(lower)) return 1;
+    if (lower.endsWith('.iso')) return 2;
+    if (lower.endsWith('.qcow2')) return 3;
+    return 4;
+  };
+  return found.sort((a, b) => score(a) - score(b));
 }
 
 export function probeHostCapabilities(): SystemCapabilities {
@@ -223,12 +232,12 @@ export function probeHostCapabilities(): SystemCapabilities {
     },
     {
       id: 'image',
-      label: 'Image Android 15 AOSP',
+      label: 'Android Image (QEMU Bootable)',
       status: androidImagesFound.length > 0 ? 'ok' : 'missing',
       detail:
         androidImagesFound.length > 0
-          ? `Phát hiện ${androidImagesFound.length} image tại ${IMAGES_DIR}.`
-          : `Chưa có tệp .img/.qcow2 trong ${IMAGES_DIR}.`,
+          ? `Phát hiện ${androidImagesFound.length} image (${path.basename(androidImagesFound[0])}) tại ${IMAGES_DIR}.`
+          : `Chưa có tệp .iso/.qcow2/.img trong ${IMAGES_DIR}.`,
     },
     {
       id: 'storage',
@@ -248,12 +257,12 @@ export function probeHostCapabilities(): SystemCapabilities {
 
   const notes: string[] = [];
   if (!tcgAvailable) {
-    notes.push('Môi trường hiện tại chưa cài QEMU. Website và API vẫn hoạt động đầy đủ; để chạy máy ảo Android 15 thật bạn có thể cài QEMU trên VPS/host (hỗ trợ NO KVM / TCG) hoặc gắn VM Worker bên ngoài qua VM_WORKER_URL.');
+    notes.push('Môi trường hiện tại chưa cài QEMU. Website và API vẫn hoạt động đầy đủ; để chạy máy ảo Android thật bạn có thể cài QEMU trên VPS/host (hỗ trợ NO KVM / TCG) hoặc gắn VM Worker bên ngoài qua VM_WORKER_URL.');
   } else if (!kvmAvailable) {
     notes.push('QEMU sẽ ưu tiên chế độ TCG (NO KVM) tương thích đa nền tảng.');
   }
   if (tcgAvailable && androidImagesFound.length === 0) {
-    notes.push(`Đã có QEMU nhưng chưa có image Android 15 AOSP trong ${IMAGES_DIR}.`);
+    notes.push(`Đã có QEMU nhưng chưa có image Android bootable (.iso/.qcow2) trong ${IMAGES_DIR}.`);
   }
   if (!docker.running) {
     notes.push('Docker không bắt buộc — ứng dụng đang vận hành ở chế độ trực tiếp (native runtime).');
