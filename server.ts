@@ -41,10 +41,12 @@ import {
   GUEST_RETENTION_MS,
   hashPassword,
   isEnvPasscodeMatch,
+  isPrivilegedAdminEmail,
   isSuspensionActive,
   PRIMARY_ADMIN_EMAIL,
   requireAdmin,
   requireAuth,
+  resolveAccountRoleForVerifiedEmail,
   resolveSessionFromToken,
   setSessionCookie,
   sweepExpiredGuests,
@@ -428,7 +430,10 @@ async function bootstrapServer() {
         ? null
         : new Date(now.getTime() + GUEST_RETENTION_MS).toISOString();
 
-      // IMPORTANT: Never grant admin solely based on typed email string!
+      // IMPORTANT: Never grant admin solely based on an unverified typed email string!
+      // Admin/owner role is granted strictly when emailVerified === true via Firebase ID token.
+      const resolvedRole = resolveAccountRoleForVerifiedEmail(rawEmail, emailVerified);
+      const isElevated = resolvedRole.role === 'admin';
       const newUser = {
         id: `usr_${crypto.randomUUID().slice(0, 12)}`,
         email: rawEmail,
@@ -441,14 +446,14 @@ async function bootstrapServer() {
         usernameNormalized,
         avatarUrl: null,
         passwordHash: hashPassword(password || ''),
-        role: 'user' as const,
+        role: resolvedRole.role,
         suspended: false,
         suspendedUntil: null,
         suspensionReason: null,
         welcomeNotificationSent: false,
-        vmQuota: 3,
-        maxCpuPerVm: 4,
-        maxRamMbPerVm: 4096,
+        vmQuota: isElevated ? 10 : 3,
+        maxCpuPerVm: isElevated ? 8 : 4,
+        maxRamMbPerVm: isElevated ? 16384 : 4096,
         createdAt: now.toISOString(),
         guestExpiresAt,
         notificationPrefs: store.defaultNotificationPrefs(),
@@ -545,6 +550,17 @@ async function bootstrapServer() {
         return;
       }
 
+      if (user.emailVerified && user.emailNormalized) {
+        const resolvedRole = resolveAccountRoleForVerifiedEmail(user.emailNormalized, true);
+        if (resolvedRole.role === 'admin' && user.role !== 'admin') {
+          user.role = 'admin';
+          user.vmQuota = Math.max(user.vmQuota, 10);
+          user.maxCpuPerVm = Math.max(user.maxCpuPerVm, 8);
+          user.maxRamMbPerVm = Math.max(user.maxRamMbPerVm, 16384);
+          store.scheduleSave();
+        }
+      }
+
       const { token } = createSession(user.id, String(req.headers['user-agent'] || ''));
       setSessionCookie(req, res, token);
       res.json({
@@ -586,6 +602,9 @@ async function bootstrapServer() {
       );
       let isNew = false;
 
+      const resolvedRole = resolveAccountRoleForVerifiedEmail(email, true);
+      const isElevated = resolvedRole.role === 'admin';
+
       if (user) {
         if (isSuspensionActive(user)) {
           res.status(403).json({
@@ -597,12 +616,22 @@ async function bootstrapServer() {
           });
           return;
         }
+        // Defend against pre-verification email squatting on privileged accounts
+        if (!user.emailVerified && !user.firebaseUid && isPrivilegedAdminEmail(email)) {
+          user.passwordHash = hashPassword(crypto.randomBytes(32).toString('hex'));
+        }
         user.email = email;
         user.emailNormalized = email;
         user.emailVerified = true;
         user.emailVerifiedAt = user.emailVerifiedAt || new Date().toISOString();
         user.firebaseUid = verified.data.uid;
         user.guestExpiresAt = null;
+        if (isElevated) {
+          user.role = 'admin';
+          user.vmQuota = Math.max(user.vmQuota, 10);
+          user.maxCpuPerVm = Math.max(user.maxCpuPerVm, 8);
+          user.maxRamMbPerVm = Math.max(user.maxRamMbPerVm, 16384);
+        }
       } else {
         isNew = true;
         const rawPrefix = email
@@ -632,7 +661,7 @@ async function bootstrapServer() {
         const nowIso = new Date().toISOString();
         const randomPassword = crypto.randomBytes(32).toString('hex');
 
-        // Never auto-grant admin solely from email — admin is claimed explicitly via admin-claim
+        // Grant admin/owner strictly from Firebase-verified default admin & preserved owner emails
         user = {
           id: `usr_${crypto.randomUUID().slice(0, 12)}`,
           email,
@@ -645,14 +674,14 @@ async function bootstrapServer() {
           usernameNormalized: candidate.toLowerCase(),
           avatarUrl: null,
           passwordHash: hashPassword(randomPassword),
-          role: 'user',
+          role: resolvedRole.role,
           suspended: false,
           suspendedUntil: null,
           suspensionReason: null,
           welcomeNotificationSent: true,
-          vmQuota: 3,
-          maxCpuPerVm: 4,
-          maxRamMbPerVm: 4096,
+          vmQuota: isElevated ? 10 : 3,
+          maxCpuPerVm: isElevated ? 8 : 4,
+          maxRamMbPerVm: isElevated ? 16384 : 4096,
           createdAt: nowIso,
           guestExpiresAt: null,
           notificationPrefs: store.defaultNotificationPrefs(),
@@ -972,6 +1001,13 @@ async function bootstrapServer() {
     user.emailVerifiedAt = nowIso;
     user.firebaseUid = verified.data.uid;
     user.guestExpiresAt = null;
+    const linkRole = resolveAccountRoleForVerifiedEmail(verifiedEmail, true);
+    if (linkRole.role === 'admin') {
+      user.role = 'admin';
+      user.vmQuota = Math.max(user.vmQuota, 10);
+      user.maxCpuPerVm = Math.max(user.maxCpuPerVm, 8);
+      user.maxRamMbPerVm = Math.max(user.maxRamMbPerVm, 16384);
+    }
     store.saveNow();
 
     notifyUser(
@@ -1037,6 +1073,13 @@ async function bootstrapServer() {
     user.emailVerifiedAt = nowIso;
     user.firebaseUid = verified.data.uid;
     user.guestExpiresAt = null;
+    const verifyRole = resolveAccountRoleForVerifiedEmail(verifiedEmail, true);
+    if (verifyRole.role === 'admin') {
+      user.role = 'admin';
+      user.vmQuota = Math.max(user.vmQuota, 10);
+      user.maxCpuPerVm = Math.max(user.maxCpuPerVm, 8);
+      user.maxRamMbPerVm = Math.max(user.maxRamMbPerVm, 16384);
+    }
     store.saveNow();
 
     notifyUser(

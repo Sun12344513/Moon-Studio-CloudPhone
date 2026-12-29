@@ -1116,7 +1116,7 @@ export function AuthScreen({
                   <p className="mt-1 text-xs leading-relaxed text-[#6B7280] dark:text-slate-400">
                     {tr('Tài khoản quản trị chính: ', 'Primary administrator account: ')}
                     <span className="font-mono text-[#111827] dark:text-white">
-                      {capabilities?.adminEmail || 'thienan291006@gmail.com'}
+                      {capabilities?.adminEmail || 'thienanaccphu12@gmail.com'}
                     </span>
                     {tr(
                       '. Hệ thống không lưu mật khẩu cố định trong mã nguồn.',

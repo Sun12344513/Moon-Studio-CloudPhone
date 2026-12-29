@@ -302,7 +302,7 @@ export function probeHostCapabilities(): SystemCapabilities {
       process.env.VAPID_PUBLIC_KEY?.trim() && process.env.VAPID_PRIVATE_KEY?.trim(),
     ),
     supportEmail: process.env.SUPPORT_EMAIL || 'thienanaccphu12@gmail.com',
-    adminEmail: (process.env.ADMIN_EMAIL || 'thienan291006@gmail.com').toLowerCase(),
+    adminEmail: (process.env.ADMIN_EMAIL || 'thienanaccphu12@gmail.com').toLowerCase(),
     adminClaimed: store.db.adminConfig.claimed,
     adminEnvPasscodeSet: Boolean(process.env.ADMIN_PASSCODE?.trim()),
     dataDir: DATA_DIR,

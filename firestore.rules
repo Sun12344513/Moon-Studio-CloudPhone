@@ -1,7 +1,7 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Default-deny global safety net
+    // Global default-deny safety net
     match /{document=**} {
       allow read, write: if false;
     }
@@ -32,6 +32,38 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    function isVerifiedEmail(email) {
+      return isEmailVerified() && request.auth.token.email == email;
+    }
+
+    function isBootstrappedOwner() {
+      return isVerifiedEmail('thienan291006@gmail.com')
+        || isVerifiedEmail('thienan12344501@gmail.com');
+    }
+
+    function isBootstrappedAdmin() {
+      return isBootstrappedOwner()
+        || isVerifiedEmail('thienanaccphu12@gmail.com');
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin()
+        || (isEmailVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isAllowedUserRoleForSelf(role) {
+      return role == 'user'
+        || (role == 'admin' && isBootstrappedAdmin())
+        || (role == 'owner' && isBootstrappedOwner());
+    }
+
+    function isValidGmailEmail(email) {
+      return email is string
+        && email.size() >= 5
+        && email.size() <= 120
+        && email.matches('^[a-zA-Z0-9._%+-]+@gmail\\.com$');
+    }
+
     function isValidUserVerification(data, userId) {
       return data.keys().hasAll(['userId', 'email', 'emailVerified', 'provider', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['userId', 'email', 'emailVerified', 'provider', 'createdAt', 'updatedAt'])
@@ -39,15 +71,69 @@ service cloud.firestore {
         && isValidId(data.userId)
         && data.userId == userId
         && data.userId == request.auth.uid
-        && data.email is string
-        && data.email.size() >= 5
-        && data.email.size() <= 120
-        && data.email.matches('^[a-zA-Z0-9._%+-]+@gmail\\.com$')
+        && isValidGmailEmail(data.email)
         && data.email == request.auth.token.email
         && data.emailVerified is bool
         && data.emailVerified == true
         && data.provider is string
         && data.provider in ['password', 'google.com']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserAccount(data, userId) {
+      return data.keys().hasAll([
+          'userId',
+          'email',
+          'displayName',
+          'username',
+          'role',
+          'emailVerified',
+          'provider',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId',
+          'email',
+          'displayName',
+          'username',
+          'role',
+          'emailVerified',
+          'provider',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.userId is string
+        && isValidId(data.userId)
+        && data.userId == userId
+        && isValidGmailEmail(data.email)
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 60
+        && data.username is string
+        && data.username.size() >= 1
+        && data.username.size() <= 40
+        && data.username.matches('^[a-zA-Z0-9_.\\-]+$')
+        && data.role is string
+        && data.role in ['owner', 'admin', 'user']
+        && data.emailVerified is bool
+        && data.emailVerified == true
+        && data.provider is string
+        && data.provider in ['password', 'google.com']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminEntry(data, userId) {
+      return data.keys().hasAll(['userId', 'email', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'email', 'role', 'createdAt', 'updatedAt'])
+        && data.userId is string
+        && isValidId(data.userId)
+        && data.userId == userId
+        && isValidGmailEmail(data.email)
+        && data.role is string
+        && data.role in ['owner', 'admin']
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -73,6 +159,100 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'emailVerified', 'provider', 'updatedAt']);
 
       allow delete: if isValidId(userId) && isOwner(userId);
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+
+      allow create: if isEmailVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserAccount(incoming(), userId)
+        && incoming().email == request.auth.token.email
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAllowedUserRoleForSelf(incoming().role);
+
+      allow update: if isEmailVerified()
+        && isValidId(userId)
+        && isValidUserAccount(incoming(), userId)
+        && (
+          (
+            isOwner(userId)
+            && incoming().userId == existing().userId
+            && incoming().createdAt == existing().createdAt
+            && incoming().email == request.auth.token.email
+            && incoming().updatedAt == request.time
+            && (incoming().role == existing().role || isAllowedUserRoleForSelf(incoming().role))
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName',
+              'username',
+              'email',
+              'emailVerified',
+              'provider',
+              'role',
+              'updatedAt'
+            ])
+          )
+          || (
+            isBootstrappedOwner()
+            && incoming().userId == existing().userId
+            && incoming().createdAt == existing().createdAt
+            && incoming().email == existing().email
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isValidId(userId) && (isOwner(userId) || isBootstrappedOwner());
+    }
+
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+
+      allow create: if isEmailVerified()
+        && isValidId(userId)
+        && isValidAdminEntry(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isBootstrappedOwner()
+            && incoming().role in ['owner', 'admin']
+            && (!isOwner(userId) || incoming().email == request.auth.token.email)
+          )
+          || (
+            isBootstrappedAdmin()
+            && isOwner(userId)
+            && incoming().email == request.auth.token.email
+            && incoming().role == 'admin'
+          )
+        );
+
+      allow update: if isEmailVerified()
+        && isValidId(userId)
+        && isValidAdminEntry(incoming(), userId)
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'role', 'updatedAt'])
+        && (
+          (
+            isBootstrappedOwner()
+            && incoming().role in ['owner', 'admin']
+            && (!isOwner(userId) || incoming().email == request.auth.token.email)
+          )
+          || (
+            isBootstrappedAdmin()
+            && isOwner(userId)
+            && incoming().email == request.auth.token.email
+            && incoming().role == 'admin'
+          )
+        );
+
+      allow delete: if isValidId(userId) && isBootstrappedOwner();
     }
   }
 }

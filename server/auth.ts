@@ -7,9 +7,54 @@ import { DATA_DIR, store, type StoredUser } from './store.js';
 export const SESSION_COOKIE_NAME = 'ms_session';
 export const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 30; // 30 days
 export const GUEST_RETENTION_MS = 1000 * 60 * 60 * 24 * 30; // 30 days
+export const DEFAULT_ADMIN_EMAIL = 'thienanaccphu12@gmail.com';
+export const PRESERVED_OWNER_EMAILS = [
+  'thienan291006@gmail.com',
+  'thienan12344501@gmail.com',
+] as const;
+
 export const PRIMARY_ADMIN_EMAIL = (
-  process.env.ADMIN_EMAIL || 'thienan291006@gmail.com'
+  process.env.ADMIN_EMAIL || DEFAULT_ADMIN_EMAIL
 ).trim().toLowerCase();
+
+export type FirebaseAccountRole = 'owner' | 'admin' | 'user';
+
+export function isPreservedOwnerEmail(email: string | null | undefined): boolean {
+  if (!email) return false;
+  const normalized = email.trim().toLowerCase();
+  return (PRESERVED_OWNER_EMAILS as readonly string[]).includes(normalized);
+}
+
+export function isPrivilegedAdminEmail(email: string | null | undefined): boolean {
+  if (!email) return false;
+  const normalized = email.trim().toLowerCase();
+  return (
+    normalized === PRIMARY_ADMIN_EMAIL ||
+    normalized === DEFAULT_ADMIN_EMAIL ||
+    isPreservedOwnerEmail(normalized)
+  );
+}
+
+/**
+ * Resolves account privilege ONLY when email ownership is cryptographically verified
+ * (e.g. Firebase ID token with email_verified === true). Unverified email strings
+ * are never granted admin or owner access.
+ */
+export function resolveAccountRoleForVerifiedEmail(
+  email: string | null | undefined,
+  emailVerified: boolean,
+): { role: 'admin' | 'user'; firebaseRole: FirebaseAccountRole } {
+  if (!emailVerified || !email) {
+    return { role: 'user', firebaseRole: 'user' };
+  }
+  if (isPreservedOwnerEmail(email)) {
+    return { role: 'admin', firebaseRole: 'owner' };
+  }
+  if (isPrivilegedAdminEmail(email)) {
+    return { role: 'admin', firebaseRole: 'admin' };
+  }
+  return { role: 'user', firebaseRole: 'user' };
+}
 
 const SECRET_FILE_PATH = path.join(DATA_DIR, '.session_secret');
 let cachedSessionSecret: string | null = null;

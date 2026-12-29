@@ -46,8 +46,9 @@ npx tsx --test src/shared/validation.test.ts server/apkInspector.test.ts server/
 ```
 
 ## Tài khoản Quản trị chính
-- Email được cấu hình mặc định: `thienan291006@gmail.com` (`ADMIN_EMAIL` trong `.env`).
-- Không có mật khẩu Admin cố định trong mã nguồn. Hãy đặt `ADMIN_PASSCODE` trong `.env` hoặc sử dụng màn hình thiết lập Admin lần đầu trên giao diện đăng nhập.
+- Email quản trị mặc định: `thienanaccphu12@gmail.com` (không lưu cứng trong `.env.example`; vai trò tài khoản được đồng bộ trên Firebase Firestore).
+- Các tài khoản chủ sở hữu (owner/admin) được bảo tồn khi xác thực email qua Firebase: `thienan291006@gmail.com`, `thienan12344501@gmail.com`.
+- Không có mật khẩu Admin cố định trong mã nguồn. Hãy đăng nhập qua Google/Firebase đã xác thực, đặt `ADMIN_PASSCODE` trong `.env`, hoặc sử dụng màn hình thiết lập Admin lần đầu trên giao diện đăng nhập.
 
 ## Hỗ trợ
 - Support Ticket trực tiếp trong ứng dụng (lưu vào cơ sở dữ liệu và gửi thông báo cho Admin).

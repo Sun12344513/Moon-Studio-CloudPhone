@@ -12,6 +12,7 @@ import {
 } from 'firebase/auth';
 import {
   doc,
+  getDoc,
   getDocFromServer,
   getFirestore,
   serverTimestamp,
@@ -163,6 +164,132 @@ export function mapFirebaseAuthError(err: unknown, isEn: boolean): string {
   return err instanceof Error ? err.message : isEn ? 'Firebase verification failed.' : 'Xác thực Firebase thất bại.';
 }
 
+export const DEFAULT_ADMIN_EMAIL = 'thienanaccphu12@gmail.com';
+export const PRESERVED_OWNER_EMAILS = [
+  'thienan291006@gmail.com',
+  'thienan12344501@gmail.com',
+] as const;
+
+export type FirebaseAccountRole = 'owner' | 'admin' | 'user';
+
+export function resolveFirebaseAccountRole(
+  email: string | null | undefined,
+  emailVerified: boolean,
+): FirebaseAccountRole {
+  if (!emailVerified || !email) return 'user';
+  const normalized = email.trim().toLowerCase();
+  if ((PRESERVED_OWNER_EMAILS as readonly string[]).includes(normalized)) return 'owner';
+  if (normalized === DEFAULT_ADMIN_EMAIL) return 'admin';
+  return 'user';
+}
+
+function sanitizeDisplayName(raw: string | null | undefined, email: string): string {
+  const fallback = email.split('@')[0] || 'Moon User';
+  const cleaned = (raw || fallback).trim().replace(/\s+/g, ' ');
+  return (cleaned || 'Moon User').slice(0, 60);
+}
+
+function sanitizeUsername(raw: string | null | undefined, email: string): string {
+  const fallback = email.split('@')[0] || 'moon_user';
+  const cleaned = (raw || fallback).trim().replace(/[^a-zA-Z0-9_.\-]/g, '_');
+  return (cleaned || 'moon_user').slice(0, 40);
+}
+
+export async function syncAccountProfileInFirestore(
+  user: User,
+  provider: 'password' | 'google.com',
+  profile?: { displayName?: string | null; username?: string | null },
+): Promise<void> {
+  if (!user.email || !user.emailVerified) return;
+  const email = user.email.trim().toLowerCase();
+  const role = resolveFirebaseAccountRole(email, true);
+  const displayName = sanitizeDisplayName(profile?.displayName ?? user.displayName, email);
+  const username = sanitizeUsername(profile?.username, email);
+
+  const userPath = `users/${user.uid}`;
+  const userRef = doc(db, 'users', user.uid);
+  try {
+    const existingSnap = await getDoc(userRef).catch(() => null);
+    if (existingSnap?.exists()) {
+      const existingData = existingSnap.data();
+      const keptRole =
+        role !== 'user'
+          ? role
+          : existingData.role === 'owner' || existingData.role === 'admin'
+            ? existingData.role
+            : 'user';
+      await setDoc(
+        userRef,
+        {
+          userId: user.uid,
+          email,
+          displayName,
+          username,
+          role: keptRole,
+          emailVerified: true,
+          provider,
+          createdAt: existingData.createdAt,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true },
+      );
+    } else {
+      await setDoc(userRef, {
+        userId: user.uid,
+        email,
+        displayName,
+        username,
+        role,
+        emailVerified: true,
+        provider,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    try {
+      handleFirestoreError(error, OperationType.WRITE, userPath);
+    } catch (formatted) {
+      console.warn('Firestore user profile sync note:', formatted instanceof Error ? formatted.message : String(formatted));
+    }
+  }
+
+  if (role === 'owner' || role === 'admin') {
+    const adminPath = `admins/${user.uid}`;
+    const adminRef = doc(db, 'admins', user.uid);
+    try {
+      const existingAdmin = await getDoc(adminRef).catch(() => null);
+      if (existingAdmin?.exists()) {
+        await setDoc(
+          adminRef,
+          {
+            userId: user.uid,
+            email,
+            role,
+            createdAt: existingAdmin.data().createdAt,
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true },
+        );
+      } else {
+        await setDoc(adminRef, {
+          userId: user.uid,
+          email,
+          role,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } catch (error) {
+      try {
+        handleFirestoreError(error, OperationType.WRITE, adminPath);
+      } catch (formatted) {
+        console.warn('Firestore admin registry sync note:', formatted instanceof Error ? formatted.message : String(formatted));
+      }
+    }
+  }
+}
+
 export async function recordVerifiedProfileInFirestore(
   user: User,
   provider: 'password' | 'google.com',
@@ -198,6 +325,7 @@ export async function recordVerifiedProfileInFirestore(
   } catch (error) {
     console.warn('Firestore verification audit note:', docPath, error instanceof Error ? error.message : String(error));
   }
+  await syncAccountProfileInFirestore(user, provider);
 }
 
 export async function sendFirebaseEmailVerificationLink(
