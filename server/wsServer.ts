@@ -92,6 +92,10 @@ export class RealtimeHub {
               y?: number;
               x2?: number;
               y2?: number;
+              nx?: number;
+              ny?: number;
+              nx2?: number;
+              ny2?: number;
               scale?: number;
               key?: string;
               text?: string;

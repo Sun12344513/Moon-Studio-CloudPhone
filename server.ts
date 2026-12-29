@@ -1394,6 +1394,7 @@ async function bootstrapServer() {
     res.flushHeaders?.();
 
     res.write(buildMjpegFrameChunk(firstFrame.buffer));
+    let lastSentBuffer: Buffer | null = firstFrame.buffer;
 
     let consecutiveErrors = 0;
     while (!closed) {
@@ -1402,15 +1403,22 @@ async function bootstrapServer() {
       if (!latestVm || latestVm.status !== 'running') break;
       const frame = await captureOnce();
       if (closed) break;
+      let frameIntervalMs = intervalMs;
       if (frame.ok && frame.buffer && frame.contentType === 'image/jpeg') {
         consecutiveErrors = 0;
-        res.write(buildMjpegFrameChunk(frame.buffer));
+        if (frame.source === 'qmp') {
+          frameIntervalMs = Math.max(220, intervalMs);
+        }
+        if (frame.buffer !== lastSentBuffer) {
+          res.write(buildMjpegFrameChunk(frame.buffer));
+          lastSentBuffer = frame.buffer;
+        }
       } else {
         consecutiveErrors += 1;
         if (consecutiveErrors >= 10) break;
       }
       const elapsed = Date.now() - tickStart;
-      const waitMs = Math.max(4, intervalMs - elapsed);
+      const waitMs = Math.max(8, frameIntervalMs - elapsed);
       await new Promise((r) => setTimeout(r, waitMs));
     }
 

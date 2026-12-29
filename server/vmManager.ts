@@ -23,6 +23,14 @@ import {
   isVncUnsupportedError,
   type QemuNetdevMode,
 } from './adapters/runtimeAdapter.js';
+import {
+  sendQmpDoubleTap,
+  sendQmpKey,
+  sendQmpLongPress,
+  sendQmpSwipe,
+  sendQmpTap,
+  sendQmpText,
+} from './adapters/qmpInputAdapter.js';
 import { screenStreamService } from './adapters/screenStreamAdapter.js';
 import { probeHostCapabilities, resolveRuntimeBinary } from './hostProbe.js';
 import { extractFilesFromIso } from './isoExtractor.js';
@@ -1437,6 +1445,10 @@ export class VmManager {
       y?: number;
       x2?: number;
       y2?: number;
+      nx?: number;
+      ny?: number;
+      nx2?: number;
+      ny2?: number;
       scale?: number;
       key?: string;
       text?: string;
@@ -1444,28 +1456,6 @@ export class VmManager {
   ): { forwarded: boolean; reason?: string } {
     const vm = store.db.vms.find((v) => v.id === vmId);
     if (!vm) return { forwarded: false, reason: 'Không tìm thấy máy ảo.' };
-    const caps = probeHostCapabilities();
-
-    const netdevMode = this.activeNetdevModes.get(vm.id);
-    if (
-      vm.status !== 'running' ||
-      !caps.adbAvailable ||
-      !vm.adbPort ||
-      (netdevMode && netdevMode !== 'user-hostfwd')
-    ) {
-      if (payload.type !== 'pointer_move') {
-        this.appendLog(
-          vm.id,
-          'event',
-          'debug',
-          `[${vm.displayId}] Điều khiển (${payload.type}${payload.key ? `:${payload.key}` : payload.text ? `:"${payload.text.slice(0, 20)}"` : ''}${payload.pointerId !== undefined ? ` #p${payload.pointerId}` : ''}) ghi nhận trên kênh WebSocket.`,
-        );
-      }
-      return {
-        forwarded: false,
-        reason: 'Chưa kết nối runtime Android thật.',
-      };
-    }
 
     if (
       payload.type === 'pointer_move' ||
@@ -1475,70 +1465,138 @@ export class VmManager {
       return { forwarded: false };
     }
 
-    const adbBin = process.env.ADB_BIN || 'adb';
-    const serial = `127.0.0.1:${vm.adbPort}`;
-    let args: string[] | null = null;
-    if (
-      (payload.type === 'tap' || payload.type === 'double_tap') &&
-      Number.isFinite(payload.x) &&
-      Number.isFinite(payload.y)
-    ) {
-      args = ['-s', serial, 'shell', 'input', 'tap', String(Math.round(payload.x!)), String(Math.round(payload.y!))];
-    } else if (
-      payload.type === 'swipe' &&
-      Number.isFinite(payload.x) &&
-      Number.isFinite(payload.y) &&
-      Number.isFinite(payload.x2) &&
-      Number.isFinite(payload.y2)
-    ) {
-      args = [
-        '-s', serial, 'shell', 'input', 'swipe',
-        String(Math.round(payload.x!)), String(Math.round(payload.y!)),
-        String(Math.round(payload.x2!)), String(Math.round(payload.y2!)),
-        '240',
-      ];
-    } else if (payload.type === 'long_press' && Number.isFinite(payload.x) && Number.isFinite(payload.y)) {
-      args = [
-        '-s', serial, 'shell', 'input', 'swipe',
-        String(Math.round(payload.x!)), String(Math.round(payload.y!)),
-        String(Math.round(payload.x!)), String(Math.round(payload.y!)),
-        '650',
-      ];
-    } else if (payload.type === 'text' && payload.text) {
-      // Safe escaped input without shell interpolation
-      args = ['-s', serial, 'shell', 'input', 'text', payload.text.replace(/ /g, '%s')];
-    } else if (payload.type === 'key' && payload.key) {
-      const allowedKeycodes: Record<string, string> = {
-        back: '4',
-        home: '3',
-        recents: '187',
-        power: '26',
-        vol_up: '24',
-        vol_down: '25',
-        enter: '66',
-        backspace: '67',
-        tab: '61',
-        escape: '111',
-        space: '62',
-        up: '19',
-        down: '20',
-        left: '21',
-        right: '22',
+    if (vm.status !== 'running') {
+      return {
+        forwarded: false,
+        reason: 'Máy ảo chưa ở trạng thái đang chạy.',
       };
-      const code = allowedKeycodes[payload.key];
-      if (code) {
-        args = ['-s', serial, 'shell', 'input', 'keyevent', code];
+    }
+
+    const caps = probeHostCapabilities();
+    const netdevMode = this.activeNetdevModes.get(vm.id);
+    const adbForwardActive = Boolean(this.adbForwardActive.get(vm.id));
+    const canUseAdb = Boolean(
+      caps.adbAvailable &&
+      vm.adbPort &&
+      adbForwardActive &&
+      (!netdevMode || netdevMode === 'user-hostfwd'),
+    );
+
+    if (canUseAdb && vm.adbPort) {
+      const adbBin = process.env.ADB_BIN || 'adb';
+      const serial = `127.0.0.1:${vm.adbPort}`;
+      let args: string[] | null = null;
+      if (
+        (payload.type === 'tap' || payload.type === 'double_tap') &&
+        Number.isFinite(payload.x) &&
+        Number.isFinite(payload.y)
+      ) {
+        args = ['-s', serial, 'shell', 'input', 'tap', String(Math.round(payload.x!)), String(Math.round(payload.y!))];
+      } else if (
+        payload.type === 'swipe' &&
+        Number.isFinite(payload.x) &&
+        Number.isFinite(payload.y) &&
+        Number.isFinite(payload.x2) &&
+        Number.isFinite(payload.y2)
+      ) {
+        args = [
+          '-s', serial, 'shell', 'input', 'swipe',
+          String(Math.round(payload.x!)), String(Math.round(payload.y!)),
+          String(Math.round(payload.x2!)), String(Math.round(payload.y2!)),
+          '240',
+        ];
+      } else if (payload.type === 'long_press' && Number.isFinite(payload.x) && Number.isFinite(payload.y)) {
+        args = [
+          '-s', serial, 'shell', 'input', 'swipe',
+          String(Math.round(payload.x!)), String(Math.round(payload.y!)),
+          String(Math.round(payload.x!)), String(Math.round(payload.y!)),
+          '650',
+        ];
+      } else if (payload.type === 'text' && payload.text) {
+        // Safe escaped input without shell interpolation
+        args = ['-s', serial, 'shell', 'input', 'text', payload.text.replace(/ /g, '%s')];
+      } else if (payload.type === 'key' && payload.key) {
+        const allowedKeycodes: Record<string, string> = {
+          back: '4',
+          home: '3',
+          recents: '187',
+          power: '26',
+          vol_up: '24',
+          vol_down: '25',
+          enter: '66',
+          backspace: '67',
+          tab: '61',
+          escape: '111',
+          space: '62',
+          up: '19',
+          down: '20',
+          left: '21',
+          right: '22',
+        };
+        const code = allowedKeycodes[payload.key];
+        if (code) {
+          args = ['-s', serial, 'shell', 'input', 'keyevent', code];
+        }
+      }
+
+      if (args) {
+        spawn(adbBin, args, { shell: false, stdio: 'ignore' });
+        return { forwarded: true };
       }
     }
 
-    if (!args) {
-      return {
-        forwarded: false,
-        reason: 'Đang chờ phiên ADB trong Android sẵn sàng để nhận thao tác.',
+    // Native QEMU QMP fallback: works directly on Android-x86 Setup Wizard even before ADB over TCP is active
+    const qmpSocketPath = this.getQmpSocketPath(vm.id);
+    if (qmpSocketPath && fs.existsSync(qmpSocketPath)) {
+      const resolveNorm = (nVal: number | undefined, pxVal: number | undefined, fallbackSpan: number) => {
+        if (typeof nVal === 'number' && Number.isFinite(nVal)) return Math.max(0, Math.min(1, nVal));
+        if (typeof pxVal === 'number' && Number.isFinite(pxVal)) {
+          return Math.max(0, Math.min(1, pxVal / fallbackSpan));
+        }
+        return null;
       };
+      const isLand = vm.sensors?.rotation === 'landscape';
+      const nx = resolveNorm(payload.nx, payload.x, isLand ? 2400 : 1080);
+      const ny = resolveNorm(payload.ny, payload.y, isLand ? 1080 : 2400);
+      const nx2 = resolveNorm(payload.nx2, payload.x2, isLand ? 2400 : 1080);
+      const ny2 = resolveNorm(payload.ny2, payload.y2, isLand ? 1080 : 2400);
+
+      let dispatched = false;
+      if (payload.type === 'tap' && nx !== null && ny !== null) {
+        screenStreamService.markInputActivity(vm.id, 140);
+        void sendQmpTap(qmpSocketPath, nx, ny);
+        dispatched = true;
+      } else if (payload.type === 'double_tap' && nx !== null && ny !== null) {
+        screenStreamService.markInputActivity(vm.id, 220);
+        void sendQmpDoubleTap(qmpSocketPath, nx, ny);
+        dispatched = true;
+      } else if (payload.type === 'long_press' && nx !== null && ny !== null) {
+        screenStreamService.markInputActivity(vm.id, 300);
+        void sendQmpLongPress(qmpSocketPath, nx, ny);
+        dispatched = true;
+      } else if (payload.type === 'swipe' && nx !== null && ny !== null && nx2 !== null && ny2 !== null) {
+        screenStreamService.markInputActivity(vm.id, 260);
+        void sendQmpSwipe(qmpSocketPath, nx, ny, nx2, ny2);
+        dispatched = true;
+      } else if (payload.type === 'key' && payload.key) {
+        screenStreamService.markInputActivity(vm.id, 120);
+        void sendQmpKey(qmpSocketPath, payload.key);
+        dispatched = true;
+      } else if (payload.type === 'text' && payload.text) {
+        screenStreamService.markInputActivity(vm.id, 160);
+        void sendQmpText(qmpSocketPath, payload.text);
+        dispatched = true;
+      }
+
+      if (dispatched) {
+        return { forwarded: true, reason: 'Đã gửi thao tác trực tiếp tới máy ảo (QMP).' };
+      }
     }
-    spawn(adbBin, args, { shell: false, stdio: 'ignore' });
-    return { forwarded: true };
+
+    return {
+      forwarded: false,
+      reason: 'Đang chờ kênh điều khiển ADB/QMP trong máy ảo sẵn sàng.',
+    };
   }
 
   public executeConsoleCommand(vmId: string, commandRaw: string): { output: string } {

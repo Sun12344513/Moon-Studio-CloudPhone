@@ -290,7 +290,7 @@ export function buildQemuLaunchPlan(
     // olive-yellow vertical stripes and a 2x-wide, half-height wrapped boot logo.
     const ax86Append =
       process.env.ANDROID_X86_APPEND?.trim() ||
-      'root=/dev/ram0 androidboot.selinux=permissive androidboot.hardware=android_x86_64 SRC= DATA= nomodeset xforcevesa UVESA_MODE=1024x768 video=1024x768-32 console=ttyS0,115200n8 console=tty0';
+      'root=/dev/ram0 androidboot.selinux=permissive androidboot.hardware=android_x86_64 SRC= DATA= nomodeset xforcevesa UVESA_MODE=800x600 video=800x600-32 consoleblank=0 console=ttyS0,115200n8 console=tty0';
     args.push(
       '-no-reboot',
       '-device', 'virtio-rng-pci',
@@ -322,7 +322,7 @@ export function buildQemuLaunchPlan(
   if (useKvm) {
     args.push('-accel', 'kvm', '-cpu', 'host');
   } else {
-    args.push('-accel', 'tcg,thread=multi', '-cpu', caps.qemuX86Available ? 'max' : 'cortex-a72');
+    args.push('-accel', 'tcg,thread=multi,tb-size=256', '-cpu', caps.qemuX86Available ? 'max' : 'cortex-a72');
   }
 
   if (caps.qemuX86Available) {

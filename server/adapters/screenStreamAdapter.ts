@@ -270,6 +270,32 @@ interface CachedFrameState {
   result: CapturedFrameResult;
   capturedAtMs: number;
   quality: ScreenQuality;
+  ppmDigest?: string;
+}
+
+function computeFastPpmDigest(buf: Buffer): string {
+  const len = buf.length;
+  if (len <= 128) return `${len}:${buf.toString('hex')}`;
+  // Sample head, middle, tail plus length for near-zero-cost change detection
+  const mid = Math.floor(len / 2);
+  let h = 2166136261;
+  const stride = Math.max(1, Math.floor(len / 2048));
+  for (let i = 0; i < len; i += stride) {
+    h ^= buf[i];
+    h = Math.imul(h, 16777619);
+  }
+  h ^= buf[mid];
+  h = Math.imul(h, 16777619);
+  return `${len}:${(h >>> 0).toString(16)}`;
+}
+
+function getQmpMinIntervalMs(): number {
+  const envFps = Number(process.env.QMP_MAX_FPS);
+  if (Number.isFinite(envFps) && envFps >= 1 && envFps <= 15) {
+    return Math.round(1000 / envFps);
+  }
+  // Safe default: max ~4 QMP screendumps/sec so QEMU TCG threads keep >85% CPU for Android boot & touch
+  return 250;
 }
 
 export interface CaptureOptions {
@@ -285,6 +311,7 @@ export interface CaptureOptions {
 export class ScreenStreamService {
   private cache = new Map<string, CachedFrameState>();
   private inFlight = new Map<string, Promise<CapturedFrameResult>>();
+  private inputPriorityUntil = new Map<string, number>();
   private meta = new Map<
     string,
     {
@@ -296,9 +323,14 @@ export class ScreenStreamService {
     }
   >();
 
+  public markInputActivity(vmId: string, pauseMs = 140): void {
+    this.inputPriorityUntil.set(vmId, Date.now() + Math.max(40, Math.min(400, pauseMs)));
+  }
+
   public clearVm(vmId: string): void {
     this.cache.delete(vmId);
     this.inFlight.delete(vmId);
+    this.inputPriorityUntil.delete(vmId);
     this.meta.delete(vmId);
   }
 
@@ -363,13 +395,18 @@ export class ScreenStreamService {
     }
 
     const fps = clampStreamFps(options.fps);
-    const ttlMs = Math.max(6, Math.floor(1000 / fps) - 2);
+    const usingQmpOnly = !(options.adbAvailable && options.adbForwardActive && vm.adbPort);
+    const ttlMs = usingQmpOnly
+      ? Math.max(getQmpMinIntervalMs(), Math.floor(1000 / fps) - 2)
+      : Math.max(6, Math.floor(1000 / fps) - 2);
     const cached = this.cache.get(vm.id);
+    const priorityUntil = this.inputPriorityUntil.get(vm.id) ?? 0;
+    const withinInputPause = usingQmpOnly && Date.now() < priorityUntil;
     if (
       cached &&
       cached.result.ok &&
       cached.quality === options.quality &&
-      Date.now() - cached.capturedAtMs <= ttlMs &&
+      (Date.now() - cached.capturedAtMs <= ttlMs || withinInputPause) &&
       (!options.requireJpeg || cached.result.contentType === 'image/jpeg')
     ) {
       return cached.result;
@@ -416,9 +453,30 @@ export class ScreenStreamService {
       const ppmPath = path.join(vmRootDir, 'screen.ppm');
       const ppmBuf = await captureQmpScreendumpPpm(options.qmpSocketPath, ppmPath);
       if (ppmBuf) {
+        const digest = computeFastPpmDigest(ppmBuf);
+        const cached = this.cache.get(vm.id);
+        if (
+          cached &&
+          cached.result.ok &&
+          cached.quality === options.quality &&
+          cached.ppmDigest === digest &&
+          cached.result.buffer &&
+          cached.result.contentType === 'image/jpeg'
+        ) {
+          // Reuse encoded JPEG without spawning ffmpeg when guest framebuffer is unchanged
+          return this.recordSuccess(
+            vm.id,
+            cached.result.buffer,
+            'image/jpeg',
+            'qmp',
+            Date.now() - startMs,
+            options.quality,
+            digest,
+          );
+        }
         const jpgBuf = await encodeImageToJpeg(ppmBuf, options.quality);
         if (jpgBuf) {
-          return this.recordSuccess(vm.id, jpgBuf, 'image/jpeg', 'qmp', Date.now() - startMs, options.quality);
+          return this.recordSuccess(vm.id, jpgBuf, 'image/jpeg', 'qmp', Date.now() - startMs, options.quality, digest);
         }
         return this.recordFailure(
           vm.id,
@@ -442,6 +500,7 @@ export class ScreenStreamService {
     source: FrameCaptureSource,
     latencyMs: number,
     quality: ScreenQuality,
+    ppmDigest?: string,
   ): CapturedFrameResult {
     const capturedAt = new Date().toISOString();
     const result: CapturedFrameResult = {
@@ -453,7 +512,7 @@ export class ScreenStreamService {
       capturedAt,
       reason: null,
     };
-    this.cache.set(vmId, { result, capturedAtMs: Date.now(), quality });
+    this.cache.set(vmId, { result, capturedAtMs: Date.now(), quality, ppmDigest });
     this.meta.set(vmId, {
       lastFrameAt: capturedAt,
       lastFrameBytes: buffer.length,

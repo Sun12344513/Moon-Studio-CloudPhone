@@ -41,6 +41,10 @@ export interface StreamInputPayload {
   y?: number;
   x2?: number;
   y2?: number;
+  nx?: number;
+  ny?: number;
+  nx2?: number;
+  ny2?: number;
   scale?: number;
   key?: string;
   text?: string;
@@ -78,6 +82,8 @@ type MediaState = 'idle' | 'requesting' | 'active' | 'denied' | 'unsupported' | 
 interface ActivePointer {
   x: number;
   y: number;
+  nx01: number;
+  ny01: number;
   nx: number; // 0..100 for overlay indicator
   ny: number;
   downAt: number;
@@ -113,6 +119,7 @@ export function VmStreamPane({
   const [fullscreen, setFullscreen] = useState(false);
   const [rotation, setRotation] = useState<RotationMode>(vm.sensors?.rotation || 'portrait');
   const [shaking, setShaking] = useState(false);
+  const [streamSize, setStreamSize] = useState<{ width: number; height: number } | null>(null);
 
   const clampFps = (value: number) => Math.max(24, Math.min(120, Math.round(value)));
 
@@ -269,6 +276,7 @@ export function VmStreamPane({
       setActualFps(null);
       setFrameLatencyMs(null);
       setStreamHint(null);
+      setStreamSize(null);
       fpsWindowRef.current = [];
       if (jpgUrlRef.current) {
         URL.revokeObjectURL(jpgUrlRef.current);
@@ -536,14 +544,34 @@ export function VmStreamPane({
   };
 
   const toAndroidCoords = (clientX: number, clientY: number, rect: DOMRect) => {
-    const nx = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
-    const ny = Math.min(1, Math.max(0, (clientY - rect.top) / rect.height));
-    const isLand = rotation === 'landscape';
+    // Map click strictly onto the rendered object-contain image sub-rect (never the black letterbox bars)
+    let imgLeft = rect.left;
+    let imgTop = rect.top;
+    let imgWidth = rect.width;
+    let imgHeight = rect.height;
+    if (streamSize && streamSize.width > 0 && streamSize.height > 0 && rect.width > 0 && rect.height > 0) {
+      const natRatio = streamSize.width / streamSize.height;
+      const boxRatio = rect.width / rect.height;
+      if (natRatio > boxRatio) {
+        imgHeight = rect.width / natRatio;
+        imgTop = rect.top + (rect.height - imgHeight) / 2;
+      } else {
+        imgWidth = rect.height * natRatio;
+        imgLeft = rect.left + (rect.width - imgWidth) / 2;
+      }
+    }
+    const nx = Math.min(1, Math.max(0, (clientX - imgLeft) / Math.max(1, imgWidth)));
+    const ny = Math.min(1, Math.max(0, (clientY - imgTop) / Math.max(1, imgHeight)));
+    const isLand = streamSize ? streamSize.width > streamSize.height : rotation === 'landscape';
+    const targetW = streamSize ? streamSize.width : isLand ? 2400 : 1080;
+    const targetH = streamSize ? streamSize.height : isLand ? 1080 : 2400;
     return {
-      x: Math.round(nx * (isLand ? 2400 : 1080)),
-      y: Math.round(ny * (isLand ? 1080 : 2400)),
-      nx: nx * 100,
-      ny: ny * 100,
+      x: Math.round(nx * targetW),
+      y: Math.round(ny * targetH),
+      nx01: nx,
+      ny01: ny,
+      nx: ((imgLeft - rect.left + nx * imgWidth) / Math.max(1, rect.width)) * 100,
+      ny: ((imgTop - rect.top + ny * imgHeight) / Math.max(1, rect.height)) * 100,
     };
   };
 
@@ -564,7 +592,7 @@ export function VmStreamPane({
     pointersRef.current.set(e.pointerId, { ...pt, downAt: now });
     syncVisiblePointers();
 
-    onSendInput({ type: 'pointer_down', pointerId: e.pointerId, x: pt.x, y: pt.y });
+    onSendInput({ type: 'pointer_down', pointerId: e.pointerId, x: pt.x, y: pt.y, nx: pt.nx01, ny: pt.ny01 });
 
     if (pointersRef.current.size === 1) {
       if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
@@ -572,7 +600,14 @@ export function VmStreamPane({
         const cur = pointersRef.current.get(e.pointerId);
         if (cur && pointersRef.current.size === 1) {
           setLastCoords(`long_press (${cur.x}, ${cur.y})`);
-          onSendInput({ type: 'long_press', pointerId: e.pointerId, x: cur.x, y: cur.y });
+          onSendInput({
+            type: 'long_press',
+            pointerId: e.pointerId,
+            x: cur.x,
+            y: cur.y,
+            nx: cur.nx01,
+            ny: cur.ny01,
+          });
         }
       }, 550);
     } else if (pointersRef.current.size === 2) {
@@ -618,7 +653,7 @@ export function VmStreamPane({
 
     const rect = e.currentTarget.getBoundingClientRect();
     const end = toAndroidCoords(e.clientX, e.clientY, rect);
-    onSendInput({ type: 'pointer_up', pointerId: e.pointerId, x: end.x, y: end.y });
+    onSendInput({ type: 'pointer_up', pointerId: e.pointerId, x: end.x, y: end.y, nx: end.nx01, ny: end.ny01 });
 
     const dist = Math.hypot(end.x - start.x, end.y - start.y);
     const heldMs = Date.now() - start.downAt;
@@ -627,11 +662,25 @@ export function VmStreamPane({
       const prev = lastTapRef.current;
       if (prev && now - prev.time < 320 && Math.hypot(end.x - prev.x, end.y - prev.y) < 60) {
         setLastCoords(`double_tap (${end.x}, ${end.y})`);
-        onSendInput({ type: 'double_tap', pointerId: e.pointerId, x: end.x, y: end.y });
+        onSendInput({
+          type: 'double_tap',
+          pointerId: e.pointerId,
+          x: end.x,
+          y: end.y,
+          nx: end.nx01,
+          ny: end.ny01,
+        });
         lastTapRef.current = null;
       } else {
         setLastCoords(`tap (${end.x}, ${end.y})`);
-        onSendInput({ type: 'tap', pointerId: e.pointerId, x: end.x, y: end.y });
+        onSendInput({
+          type: 'tap',
+          pointerId: e.pointerId,
+          x: end.x,
+          y: end.y,
+          nx: end.nx01,
+          ny: end.ny01,
+        });
         lastTapRef.current = { time: now, x: end.x, y: end.y };
       }
       if (kbdEnabled) {
@@ -646,6 +695,10 @@ export function VmStreamPane({
         y: start.y,
         x2: end.x,
         y2: end.y,
+        nx: start.nx01,
+        ny: start.ny01,
+        nx2: end.nx01,
+        ny2: end.ny01,
       });
     }
   };
@@ -736,7 +789,18 @@ export function VmStreamPane({
           ? tr('Worker kết nối', 'Connected Worker')
           : tr('Đang chờ môi trường', 'Waiting for runtime');
 
-  const basePhoneWidth = isLandscape ? 520 : 310;
+  const hasLiveFrame =
+    vm.status === 'running' &&
+    ((effectiveMode === 'mjpeg' && mjpegLoaded) || (effectiveMode === 'jpg' && Boolean(jpgUrl)));
+  const isStreamLandscape = streamSize ? streamSize.width > streamSize.height : isLandscape;
+  const effectiveAspectRatio =
+    hasLiveFrame && streamSize && streamSize.width > 0 && streamSize.height > 0
+      ? `${streamSize.width} / ${streamSize.height}`
+      : isLandscape
+        ? '17.5 / 9'
+        : '9 / 17.5';
+  const basePhoneWidth =
+    hasLiveFrame && isStreamLandscape ? 720 : isLandscape ? 520 : 340;
   const phoneWidthPx = Math.round(basePhoneWidth * zoom);
 
   const renderScreenSurface = (inFullscreenStage: boolean) => (
@@ -751,18 +815,10 @@ export function VmStreamPane({
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerUp}
       onWheel={handleWheelPinch}
-      style={{ touchAction: 'none' }}
-      className={`relative flex select-none flex-col items-center justify-center overflow-hidden rounded-[26px] bg-[#0F172A] px-4 py-5 text-center text-white cursor-crosshair outline-none ${
+      style={{ touchAction: 'none', aspectRatio: effectiveAspectRatio }}
+      className={`relative flex w-full select-none flex-col items-center justify-center overflow-hidden rounded-[22px] bg-[#0F172A] px-4 py-5 text-center text-white cursor-crosshair outline-none ${
         screenFocused ? 'ring-2 ring-[#0A66FF]' : ''
-      } ${
-        inFullscreenStage
-          ? isLandscape
-            ? 'w-full max-h-full aspect-[17.5/9]'
-            : 'w-full max-h-full aspect-[9/17.5]'
-          : isLandscape
-            ? 'w-full aspect-[17.5/9]'
-            : 'w-full aspect-[9/17.5]'
-      }`}
+      } ${inFullscreenStage ? 'max-h-full' : ''}`}
     >
       {/* Real MJPEG stream (hidden until first frame loads) */}
       {vm.status === 'running' && effectiveMode === 'mjpeg' && (
@@ -771,7 +827,11 @@ export function VmStreamPane({
           src={`/api/vms/${encodeURIComponent(vm.id)}/stream/mjpeg?fps=${clampFps(targetFps)}&quality=${quality}&v=${mjpegNonce}`}
           alt={tr(`Luồng màn hình CloudPhone ${vm.name}`, `CloudPhone screen stream ${vm.name}`)}
           draggable={false}
-          onLoad={() => {
+          onLoad={(e) => {
+            const img = e.currentTarget;
+            if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+              setStreamSize({ width: img.naturalWidth, height: img.naturalHeight });
+            }
             setMjpegLoaded(true);
             setStreamHint(null);
           }}
@@ -797,6 +857,12 @@ export function VmStreamPane({
           src={jpgUrl}
           alt={tr(`Khung hình JPG CloudPhone ${vm.name}`, `CloudPhone JPG frame ${vm.name}`)}
           draggable={false}
+          onLoad={(e) => {
+            const img = e.currentTarget;
+            if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+              setStreamSize({ width: img.naturalWidth, height: img.naturalHeight });
+            }
+          }}
           className="pointer-events-none absolute inset-0 h-full w-full bg-black object-contain"
         />
       )}
@@ -1029,9 +1095,12 @@ export function VmStreamPane({
             <div
               data-testid="phone-fullscreen-frame"
               style={{
-                width: isLandscape
-                  ? 'min(100%, 960px, calc((100dvh - 10.5rem) * 17.5 / 9))'
-                  : 'min(100%, calc((100dvh - 10.5rem) * 9 / 17.5))',
+                width:
+                  hasLiveFrame && streamSize && streamSize.width > 0 && streamSize.height > 0
+                    ? `min(100%, ${isStreamLandscape ? '1080px' : '540px'}, calc((100dvh - 10.5rem) * ${streamSize.width} / ${streamSize.height}))`
+                    : isLandscape
+                      ? 'min(100%, 960px, calc((100dvh - 10.5rem) * 17.5 / 9))'
+                      : 'min(100%, calc((100dvh - 10.5rem) * 9 / 17.5))',
               }}
               className={`${shaking ? 'animate-moon-shake' : ''} flex max-h-full max-w-full items-center justify-center rounded-[32px] bg-[#111827] p-1.5 shadow-[0_24px_56px_rgba(17,24,39,0.22)] ring-1 ring-black/10 dark:bg-[#05080F] dark:shadow-[0_24px_60px_rgba(0,0,0,0.65)] dark:ring-white/15`}
             >

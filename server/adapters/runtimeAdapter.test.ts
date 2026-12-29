@@ -123,7 +123,7 @@ test('buildQemuLaunchPlan prioritizes NO-KVM TCG software emulation by default',
     assert.equal(plan.mode, 'qemu-tcg');
     assert.equal(plan.errorCode, null);
     assert.equal(plan.binary, 'qemu-system-x86_64');
-    assert.equal(plan.args.includes('tcg,thread=multi'), true);
+    assert.equal(plan.args.includes('tcg,thread=multi,tb-size=256'), true);
     assert.equal(plan.args.includes('#MS-AB12CD'), true);
   } finally {
     if (prevKvm !== undefined) process.env.ENABLE_KVM = prevKvm;
@@ -144,7 +144,7 @@ test('buildQemuLaunchPlan uses KVM only as an optional accelerator when host sup
     process.env.ENABLE_KVM = 'tcg';
     const forcedTcg = buildQemuLaunchPlan(makeVm(), '/tmp/vm-test', makeCaps({ kvmAvailable: true }));
     assert.equal(forcedTcg.mode, 'qemu-tcg');
-    assert.equal(forcedTcg.args.includes('tcg,thread=multi'), true);
+    assert.equal(forcedTcg.args.includes('tcg,thread=multi,tb-size=256'), true);
   } finally {
     if (prevKvm !== undefined) process.env.ENABLE_KVM = prevKvm;
     else delete process.env.ENABLE_KVM;
@@ -370,8 +370,9 @@ test('buildQemuLaunchPlan boots Android-x86 ISO directly with kernel/initrd, vir
     assert.equal(appendStr.includes('androidboot.hardware=android_x86_64'), true);
     assert.equal(appendStr.includes('nomodeset'), true);
     assert.equal(appendStr.includes('xforcevesa'), true);
-    assert.equal(appendStr.includes('UVESA_MODE=1024x768'), true);
-    assert.equal(appendStr.includes('video=1024x768-32'), true);
+    assert.equal(appendStr.includes('UVESA_MODE=800x600'), true);
+    assert.equal(appendStr.includes('video=800x600-32'), true);
+    assert.equal(appendStr.includes('consoleblank=0'), true);
     assert.equal(appendStr.includes('vga=788'), false);
     assert.equal(appendStr.includes('HWACCEL=0'), false);
     assert.equal(plan.args.some((a) => a.includes('ranchu')), false);
