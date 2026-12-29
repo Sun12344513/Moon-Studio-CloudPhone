@@ -1474,7 +1474,7 @@ export class VmManager {
 
     const caps = probeHostCapabilities();
     const netdevMode = this.activeNetdevModes.get(vm.id);
-    const adbForwardActive = Boolean(this.adbForwardActive.get(vm.id));
+    const adbForwardActive = this.getAdbForwardActive(vm.id);
     const canUseAdb = Boolean(
       caps.adbAvailable &&
       vm.adbPort &&

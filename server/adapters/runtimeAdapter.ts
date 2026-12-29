@@ -288,9 +288,11 @@ export function buildQemuLaunchPlan(
     // CRITICAL: Never pass vga=788 (16bpp RGB565) or HWACCEL=0 (Android-x86 init.sh forces bpp=16 when HWACCEL=0).
     // Android-x86 9.0's SurfaceFlinger/SwiftShader writes 32bpp XRGB8888/BGRA_8888; a 16bpp framebuffer causes
     // olive-yellow vertical stripes and a 2x-wide, half-height wrapped boot logo.
+    // SETUPWIZARD=0 sets ro.setupwizard.mode=DISABLED in init.sh so Android-x86 boots straight to Launcher3
+    // instead of black-screening inside Google SetupWizard's Wi-Fi/GMS check after pressing START.
     const ax86Append =
       process.env.ANDROID_X86_APPEND?.trim() ||
-      'root=/dev/ram0 androidboot.selinux=permissive androidboot.hardware=android_x86_64 SRC= DATA= nomodeset xforcevesa UVESA_MODE=800x600 video=800x600-32 consoleblank=0 console=ttyS0,115200n8 console=tty0';
+      'root=/dev/ram0 androidboot.selinux=permissive androidboot.hardware=android_x86_64 SRC= DATA= SETUPWIZARD=0 nomodeset xforcevesa UVESA_MODE=800x600 video=800x600-32 consoleblank=0 console=ttyS0,115200n8 console=tty0';
     args.push(
       '-no-reboot',
       '-device', 'virtio-rng-pci',

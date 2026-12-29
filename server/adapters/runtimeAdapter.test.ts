@@ -370,6 +370,7 @@ test('buildQemuLaunchPlan boots Android-x86 ISO directly with kernel/initrd, vir
     assert.equal(appendStr.includes('androidboot.hardware=android_x86_64'), true);
     assert.equal(appendStr.includes('nomodeset'), true);
     assert.equal(appendStr.includes('xforcevesa'), true);
+    assert.equal(appendStr.includes('SETUPWIZARD=0'), true);
     assert.equal(appendStr.includes('UVESA_MODE=800x600'), true);
     assert.equal(appendStr.includes('video=800x600-32'), true);
     assert.equal(appendStr.includes('consoleblank=0'), true);
