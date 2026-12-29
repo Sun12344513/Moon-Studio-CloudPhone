@@ -2627,6 +2627,7 @@ function buildQemuLaunchPlan(vm, vmRootDir, caps, options) {
     if (caps.qemuX86Available) {
       args.push("-machine", "q35");
     }
+    const ax86Append = process.env.ANDROID_X86_APPEND?.trim() || "root=/dev/ram0 androidboot.selinux=permissive androidboot.hardware=android_x86_64 SRC= DATA= nomodeset xforcevesa UVESA_MODE=1024x768 video=1024x768-32 console=ttyS0,115200n8 console=tty0";
     args.push(
       "-no-reboot",
       "-device",
@@ -2641,7 +2642,7 @@ function buildQemuLaunchPlan(vm, vmRootDir, caps, options) {
       artifacts.ramdiskPath,
       // Direct boot Android-x86 / BlissOS ISO: bypasses SeaBIOS disk errors and GRUB menu completely
       "-append",
-      "root=/dev/ram0 androidboot.selinux=permissive androidboot.hardware=android_x86_64 SRC= DATA= HWACCEL=0 nomodeset vga=788 console=ttyS0,115200n8 console=tty0"
+      ax86Append
     );
   } else if (artifacts.kernelPath && artifacts.ramdiskPath) {
     if (caps.qemuX86Available) {
@@ -2669,7 +2670,8 @@ function buildQemuLaunchPlan(vm, vmRootDir, caps, options) {
     args.push("-accel", "tcg,thread=multi", "-cpu", caps.qemuX86Available ? "max" : "cortex-a72");
   }
   if (caps.qemuX86Available) {
-    args.push("-vga", isIsoDirectBoot ? "std" : "virtio");
+    const ax86Vga = process.env.ANDROID_X86_VGA?.trim() || "std";
+    args.push("-vga", isIsoDirectBoot ? ax86Vga : "virtio");
   } else {
     args.push("-device", "virtio-gpu-pci");
   }
@@ -4125,6 +4127,9 @@ CloudPhone c\u1EE7a b\u1EA1n \u0111\xE3 s\u1EB5n s\xE0ng \u0111\u1EC3 kh\u1EDFi 
         reason: "Ch\u01B0a k\u1EBFt n\u1ED1i runtime Android th\u1EADt."
       };
     }
+    if (payload.type === "pointer_move" || payload.type === "pointer_down" || payload.type === "pointer_up") {
+      return { forwarded: false };
+    }
     const adbBin = process.env.ADB_BIN || "adb";
     const serial = `127.0.0.1:${vm.adbPort}`;
     let args = null;
@@ -4169,14 +4174,24 @@ CloudPhone c\u1EE7a b\u1EA1n \u0111\xE3 s\u1EB5n s\xE0ng \u0111\u1EC3 kh\u1EDFi 
         enter: "66",
         backspace: "67",
         tab: "61",
-        escape: "111"
+        escape: "111",
+        space: "62",
+        up: "19",
+        down: "20",
+        left: "21",
+        right: "22"
       };
       const code = allowedKeycodes[payload.key];
       if (code) {
         args = ["-s", serial, "shell", "input", "keyevent", code];
       }
     }
-    if (!args) return { forwarded: false, reason: "Lo\u1EA1i s\u1EF1 ki\u1EC7n kh\xF4ng h\u1EE3p l\u1EC7 ho\u1EB7c \u0111ang ch\u1EDD phi\xEAn ADB." };
+    if (!args) {
+      return {
+        forwarded: false,
+        reason: "\u0110ang ch\u1EDD phi\xEAn ADB trong Android s\u1EB5n s\xE0ng \u0111\u1EC3 nh\u1EADn thao t\xE1c."
+      };
+    }
     spawn(adbBin, args, { shell: false, stdio: "ignore" });
     return { forwarded: true };
   }
@@ -6408,7 +6423,7 @@ var RealtimeHub = class {
             const vm = store.db.vms.find((v) => v.id === msg.vmId);
             if (!vm || vm.ownerId !== meta.userId && !meta.isAdmin) return;
             const res = vmManager.dispatchInputEvent(vm.id, msg.payload);
-            if (msg.payload.type !== "pointer_move") {
+            if (msg.payload.type !== "pointer_move" && msg.payload.type !== "pointer_down" && msg.payload.type !== "pointer_up") {
               ws.send(JSON.stringify({ type: "input_ack", vmId: vm.id, ...res }));
             }
           } else if (msg.type === "rotation" && msg.vmId && msg.rotation) {

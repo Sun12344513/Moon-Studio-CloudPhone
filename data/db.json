@@ -387,24 +387,24 @@
       "cpuCores": 2,
       "ramMb": 2048,
       "diskGb": 16,
-      "status": "running",
+      "status": "error",
       "autoRestart": true,
       "adbPort": 5568,
       "vncPort": 5907,
       "wsStreamPath": "/ws/vm/ms-vm-bccb0bde",
-      "pid": 501,
-      "startedAt": "2026-12-29T10:49:30.745Z",
-      "uptimeSeconds": 3,
-      "lastError": null,
-      "lastErrorCode": null,
+      "pid": null,
+      "startedAt": null,
+      "uptimeSeconds": 1959,
+      "lastError": "Không thể khởi động CloudPhone. Vui lòng thử lại hoặc liên hệ hỗ trợ.",
+      "lastErrorCode": "MS-VM-001",
       "cpuUsagePercent": null,
       "ramUsageMb": null,
       "createdAt": "2026-12-28T14:12:22.603Z",
-      "updatedAt": "2026-12-29T10:49:30.747Z",
+      "updatedAt": "2026-12-29T11:22:16.494Z",
       "autoInstallApk": false,
       "storageUsedBytes": 0,
-      "runtimeMode": "qemu-tcg",
-      "runtimeNotice": "Đang chạy bằng QEMU TCG (NO KVM) — hiệu năng có thể thấp hơn tăng tốc phần cứng.",
+      "runtimeMode": "unavailable",
+      "runtimeNotice": "Không thể khởi động CloudPhone. Vui lòng thử lại hoặc liên hệ hỗ trợ.",
       "sensors": {
         "rotation": "portrait",
         "accelX": 0,
@@ -1058,6 +1058,66 @@
   "tickets": [],
   "notifications": [
     {
+      "id": "ntf_6e7d672d-939",
+      "userId": "usr_test_pin",
+      "category": "vm",
+      "title": "CloudPhone Created Successfully!",
+      "message": "CloudPhone của bạn đã được tạo thành công!\n\nMachine: Pinned Log Phone\nMachine ID: #MS-5UJ45Z\nCPU: 2 Cores\nRAM: 2048 MB\n\nCloudPhone của bạn đã sẵn sàng để khởi động.",
+      "vmId": "ms-vm-e7df32ec",
+      "vmDisplayId": "#MS-5UJ45Z",
+      "actionKind": "open_vm",
+      "actionLabel": "Mở máy ngay",
+      "proxyWarning": null,
+      "read": false,
+      "createdAt": "2026-12-29T11:22:23.307Z",
+      "linkView": "vm"
+    },
+    {
+      "id": "ntf_879257f8-5ca",
+      "userId": "usr_test_log_b",
+      "category": "vm",
+      "title": "CloudPhone Created Successfully!",
+      "message": "CloudPhone của bạn đã được tạo thành công!\n\nMachine: Iso Phone B\nMachine ID: #MS-3AP4DC\nCPU: 2 Cores\nRAM: 2048 MB\n\nCloudPhone của bạn đã sẵn sàng để khởi động.",
+      "vmId": "ms-vm-21cbc0f3",
+      "vmDisplayId": "#MS-3AP4DC",
+      "actionKind": "open_vm",
+      "actionLabel": "Mở máy ngay",
+      "proxyWarning": null,
+      "read": false,
+      "createdAt": "2026-12-29T11:22:22.511Z",
+      "linkView": "vm"
+    },
+    {
+      "id": "ntf_d1b57208-368",
+      "userId": "usr_test_log_a",
+      "category": "vm",
+      "title": "CloudPhone Created Successfully!",
+      "message": "CloudPhone của bạn đã được tạo thành công!\n\nMachine: Iso Phone A\nMachine ID: #MS-ZGD8KM\nCPU: 2 Cores\nRAM: 2048 MB\n\nCloudPhone của bạn đã sẵn sàng để khởi động.",
+      "vmId": "ms-vm-cf3d23d6",
+      "vmDisplayId": "#MS-ZGD8KM",
+      "actionKind": "open_vm",
+      "actionLabel": "Mở máy ngay",
+      "proxyWarning": null,
+      "read": false,
+      "createdAt": "2026-12-29T11:22:21.430Z",
+      "linkView": "vm"
+    },
+    {
+      "id": "ntf_6f5b9702-f87",
+      "userId": "usr_75c266c0-343",
+      "category": "vm",
+      "title": "Moon Studio",
+      "message": "Xin chào, đây là tin nhắn hệ thống: Máy ảo \"#MS-DJ5ZZP\" của bạn đã gặp lỗi và không thể khởi động. Bạn muốn được hỗ trợ?",
+      "vmId": "ms-vm-bccb0bde",
+      "vmDisplayId": "#MS-DJ5ZZP",
+      "actionKind": "support",
+      "actionLabel": "Tạo vé hỗ trợ ngay",
+      "proxyWarning": null,
+      "read": false,
+      "createdAt": "2026-12-29T11:22:16.493Z",
+      "linkView": "support"
+    },
+    {
       "id": "ntf_54065392-92e",
       "userId": "usr_test_pin",
       "category": "vm",
@@ -1691,6 +1751,19 @@
   "apkJobs": [],
   "systemErrors": [
     {
+      "id": "err_a892a50d-877",
+      "errorCode": "MS-VM-001",
+      "name": "Error",
+      "message": "QEMU đã sẵn sàng nhưng chưa tìm thấy tệp Android image bootable (.iso/.qcow2/.img) trong thư mục images.",
+      "cause": "vm_start_preflight",
+      "stack": "Error: QEMU đã sẵn sàng nhưng chưa tìm thấy tệp Android image bootable (.iso/.qcow2/.img) trong thư mục images.\n    at VmManager.startVm (/app/applet/server/vmManager.ts:641:25)\n    at Timeout._onTimeout (/app/applet/server/vmManager.ts:183:19)\n    at listOnTimeout (node:internal/timers:585:17)\n    at process.processTimers (node:internal/timers:521:7)",
+      "vmId": "ms-vm-bccb0bde",
+      "vmDisplayId": "#MS-DJ5ZZP",
+      "task": "vm_start_preflight",
+      "userId": "usr_75c266c0-343",
+      "timestamp": "2026-12-29T11:22:16.492Z"
+    },
+    {
       "id": "err_f26a4b94-4b3",
       "errorCode": "MS-VM-001",
       "name": "Error",
@@ -2242,46 +2315,6 @@
         "level": "info",
         "message": "[    0.000000] Linux version 6.6.30-android15-8-gdd9c02ccfe27-ab11987101 (kleaf@build-host) (Android (11368308, +pgo, +bolt, +lto, +mlgo, based on r510928) clang version 18.0.0 (https://android.googlesource.com/toolchain/llvm-project 477610d4d0d988e69dbc3fae4fe86bff3f07f2b5), LLD 18.0.0) #1 SMP PREEMPT Tue Jun 18 20:50:32 UTC 2024",
         "timestamp": "2026-12-29T10:47:22.137Z"
-      },
-      {
-        "id": "log_ad9204bd-7b9",
-        "vmId": "ms-vm-bccb0bde",
-        "source": "boot",
-        "level": "info",
-        "message": "[    2.446747] pci_bus 0000:00: resource 9 [mem 0x100000000-0x8ffffffff window]",
-        "timestamp": "2026-12-29T10:49:10.292Z"
-      },
-      {
-        "id": "log_47c4fe03-3f7",
-        "vmId": "ms-vm-bccb0bde",
-        "source": "boot",
-        "level": "info",
-        "message": "[    2.449946] PCI: CLS 0 bytes, default 64",
-        "timestamp": "2026-12-29T10:49:10.292Z"
-      },
-      {
-        "id": "log_ad949d9a-10d",
-        "vmId": "ms-vm-bccb0bde",
-        "source": "boot",
-        "level": "info",
-        "message": "[    2.458354] kvm_intel: VMX not supported by CPU 1",
-        "timestamp": "2026-12-29T10:49:10.292Z"
-      },
-      {
-        "id": "log_7bc3b117-043",
-        "vmId": "ms-vm-bccb0bde",
-        "source": "boot",
-        "level": "info",
-        "message": "[    2.463600] kvm_amd: Nested Virtualization enabled",
-        "timestamp": "2026-12-29T10:49:10.292Z"
-      },
-      {
-        "id": "log_451dff37-a7f",
-        "vmId": "ms-vm-bccb0bde",
-        "source": "boot",
-        "level": "info",
-        "message": "[    2.464609] kvm_amd: Nested Paging enabled",
-        "timestamp": "2026-12-29T10:49:10.292Z"
       },
       {
         "id": "log_95d121f2-6d2",
@@ -6162,6 +6195,46 @@
         "level": "info",
         "message": "[    4.859778] Run /init as init process",
         "timestamp": "2026-12-29T10:49:36.757Z"
+      },
+      {
+        "id": "log_aaeff556-ed8",
+        "vmId": "ms-vm-bccb0bde",
+        "source": "qemu",
+        "level": "error",
+        "message": "[#MS-DJ5ZZP] QEMU process exited unexpectedly.",
+        "timestamp": "2026-12-29T11:22:10.127Z"
+      },
+      {
+        "id": "log_7e71138c-15f",
+        "vmId": "ms-vm-bccb0bde",
+        "source": "event",
+        "level": "warn",
+        "message": "[#MS-DJ5ZZP] Tự động phục hồi lần 1/3 sau 4s...",
+        "timestamp": "2026-12-29T11:22:10.153Z"
+      },
+      {
+        "id": "log_5606f59b-482",
+        "vmId": "ms-vm-bccb0bde",
+        "source": "boot",
+        "level": "info",
+        "message": "[#MS-DJ5ZZP] Khởi động lại tự động...",
+        "timestamp": "2026-12-29T11:22:15.369Z"
+      },
+      {
+        "id": "log_f1247bec-6c6",
+        "vmId": "ms-vm-bccb0bde",
+        "source": "qemu",
+        "level": "info",
+        "message": "[#MS-DJ5ZZP] QEMU=OK, TCG(NO KVM)=OK, KVM(optional)=NOT_PRESENT, Image=MISSING.",
+        "timestamp": "2026-12-29T11:22:16.470Z"
+      },
+      {
+        "id": "log_a2a100d5-2a8",
+        "vmId": "ms-vm-bccb0bde",
+        "source": "qemu",
+        "level": "error",
+        "message": "[#MS-DJ5ZZP] [MS-VM-001] QEMU đã sẵn sàng nhưng chưa tìm thấy tệp Android image bootable (.iso/.qcow2/.img) trong thư mục images.",
+        "timestamp": "2026-12-29T11:22:16.492Z"
       }
     ]
   },
@@ -6283,5 +6356,5 @@
     ]
   },
   "ticketCounter": 1000,
-  "vmCounter": 21
+  "vmCounter": 24
 }

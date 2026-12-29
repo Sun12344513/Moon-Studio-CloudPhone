@@ -119,7 +119,11 @@ export class RealtimeHub {
             const vm = store.db.vms.find((v) => v.id === msg.vmId);
             if (!vm || (vm.ownerId !== meta.userId && !meta.isAdmin)) return;
             const res = vmManager.dispatchInputEvent(vm.id, msg.payload);
-            if (msg.payload.type !== 'pointer_move') {
+            if (
+              msg.payload.type !== 'pointer_move' &&
+              msg.payload.type !== 'pointer_down' &&
+              msg.payload.type !== 'pointer_up'
+            ) {
               ws.send(JSON.stringify({ type: 'input_ack', vmId: vm.id, ...res }));
             }
           } else if (msg.type === 'rotation' && msg.vmId && msg.rotation) {

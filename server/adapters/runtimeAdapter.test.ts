@@ -364,10 +364,36 @@ test('buildQemuLaunchPlan boots Android-x86 ISO directly with kernel/initrd, vir
     assert.equal(plan.args.includes('virtio-keyboard-pci'), true);
     assert.equal(plan.args.includes('virtio-tablet-pci'), true);
     assert.equal(plan.args.includes('std'), true);
-    assert.equal(plan.args.some((a) => a.includes('androidboot.hardware=android_x86_64')), true);
+    const appendIdx = plan.args.indexOf('-append');
+    assert.ok(appendIdx >= 0);
+    const appendStr = plan.args[appendIdx + 1];
+    assert.equal(appendStr.includes('androidboot.hardware=android_x86_64'), true);
+    assert.equal(appendStr.includes('nomodeset'), true);
+    assert.equal(appendStr.includes('xforcevesa'), true);
+    assert.equal(appendStr.includes('UVESA_MODE=1024x768'), true);
+    assert.equal(appendStr.includes('video=1024x768-32'), true);
+    assert.equal(appendStr.includes('vga=788'), false);
+    assert.equal(appendStr.includes('HWACCEL=0'), false);
     assert.equal(plan.args.some((a) => a.includes('ranchu')), false);
     assert.equal(plan.args.some((a) => a.includes(ranchuVendor)), false);
     assert.equal(plan.reason.includes('bỏ qua SeaBIOS & GRUB'), true);
+
+    const prevVga = process.env.ANDROID_X86_VGA;
+    const prevAppend = process.env.ANDROID_X86_APPEND;
+    process.env.ANDROID_X86_VGA = 'virtio';
+    process.env.ANDROID_X86_APPEND = 'root=/dev/ram0 androidboot.hardware=android_x86_64 video=1280x720-32';
+    try {
+      const overridePlan = buildQemuLaunchPlan(makeVm(), tmpDir, makeCaps({ androidImagesFound: [isoPath] }));
+      const vgaIdx = overridePlan.args.indexOf('-vga');
+      assert.equal(overridePlan.args[vgaIdx + 1], 'virtio');
+      const ovAppendIdx = overridePlan.args.indexOf('-append');
+      assert.equal(overridePlan.args[ovAppendIdx + 1], process.env.ANDROID_X86_APPEND);
+    } finally {
+      if (prevVga !== undefined) process.env.ANDROID_X86_VGA = prevVga;
+      else delete process.env.ANDROID_X86_VGA;
+      if (prevAppend !== undefined) process.env.ANDROID_X86_APPEND = prevAppend;
+      else delete process.env.ANDROID_X86_APPEND;
+    }
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

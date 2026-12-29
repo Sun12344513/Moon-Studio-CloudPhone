@@ -285,6 +285,12 @@ export function buildQemuLaunchPlan(
     if (caps.qemuX86Available) {
       args.push('-machine', 'q35');
     }
+    // CRITICAL: Never pass vga=788 (16bpp RGB565) or HWACCEL=0 (Android-x86 init.sh forces bpp=16 when HWACCEL=0).
+    // Android-x86 9.0's SurfaceFlinger/SwiftShader writes 32bpp XRGB8888/BGRA_8888; a 16bpp framebuffer causes
+    // olive-yellow vertical stripes and a 2x-wide, half-height wrapped boot logo.
+    const ax86Append =
+      process.env.ANDROID_X86_APPEND?.trim() ||
+      'root=/dev/ram0 androidboot.selinux=permissive androidboot.hardware=android_x86_64 SRC= DATA= nomodeset xforcevesa UVESA_MODE=1024x768 video=1024x768-32 console=ttyS0,115200n8 console=tty0';
     args.push(
       '-no-reboot',
       '-device', 'virtio-rng-pci',
@@ -293,7 +299,7 @@ export function buildQemuLaunchPlan(
       '-kernel', artifacts.kernelPath,
       '-initrd', artifacts.ramdiskPath,
       // Direct boot Android-x86 / BlissOS ISO: bypasses SeaBIOS disk errors and GRUB menu completely
-      '-append', 'root=/dev/ram0 androidboot.selinux=permissive androidboot.hardware=android_x86_64 SRC= DATA= HWACCEL=0 nomodeset vga=788 console=ttyS0,115200n8 console=tty0',
+      '-append', ax86Append,
     );
   } else if (artifacts.kernelPath && artifacts.ramdiskPath) {
     if (caps.qemuX86Available) {
@@ -320,7 +326,8 @@ export function buildQemuLaunchPlan(
   }
 
   if (caps.qemuX86Available) {
-    args.push('-vga', isIsoDirectBoot ? 'std' : 'virtio');
+    const ax86Vga = process.env.ANDROID_X86_VGA?.trim() || 'std';
+    args.push('-vga', isIsoDirectBoot ? ax86Vga : 'virtio');
   } else {
     args.push('-device', 'virtio-gpu-pci');
   }

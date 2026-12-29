@@ -1467,6 +1467,14 @@ export class VmManager {
       };
     }
 
+    if (
+      payload.type === 'pointer_move' ||
+      payload.type === 'pointer_down' ||
+      payload.type === 'pointer_up'
+    ) {
+      return { forwarded: false };
+    }
+
     const adbBin = process.env.ADB_BIN || 'adb';
     const serial = `127.0.0.1:${vm.adbPort}`;
     let args: string[] | null = null;
@@ -1511,6 +1519,11 @@ export class VmManager {
         backspace: '67',
         tab: '61',
         escape: '111',
+        space: '62',
+        up: '19',
+        down: '20',
+        left: '21',
+        right: '22',
       };
       const code = allowedKeycodes[payload.key];
       if (code) {
@@ -1518,7 +1531,12 @@ export class VmManager {
       }
     }
 
-    if (!args) return { forwarded: false, reason: 'Loại sự kiện không hợp lệ hoặc đang chờ phiên ADB.' };
+    if (!args) {
+      return {
+        forwarded: false,
+        reason: 'Đang chờ phiên ADB trong Android sẵn sàng để nhận thao tác.',
+      };
+    }
     spawn(adbBin, args, { shell: false, stdio: 'ignore' });
     return { forwarded: true };
   }
