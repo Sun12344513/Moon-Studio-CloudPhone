@@ -1,12 +1,12 @@
 {
-  "projectId": "gen-lang-client-0335279771",
-  "appId": "1:587536118330:web:eda1f3d2ba79ffe00cfb03",
-  "apiKey": "AIzaSyCEBs5_40YF51bxoxHoazxJ3sovOGIZPGw",
-  "authDomain": "gen-lang-client-0335279771.firebaseapp.com",
+  "projectId": "moon-studio-cloudphone",
+  "appId": "1:315114273275:web:b9fd7e3d96ff955812335e",
+  "apiKey": "AIzaSyAasSELVs7cdpSMfej80TBhsD6r1DaFuDk",
+  "authDomain": "moon-studio-cloudphone.firebaseapp.com",
   "firestoreDatabaseId": "ai-studio-moonstudiocloudp-0889fb22-6757-46d3-9468-61cdef74ab27",
-  "storageBucket": "gen-lang-client-0335279771.firebasestorage.app",
-  "messagingSenderId": "587536118330",
+  "storageBucket": "moon-studio-cloudphone.firebasestorage.app",
+  "messagingSenderId": "315114273275",
   "measurementId": "",
-  "oAuthClientId": "587536118330-n538mtn7g9krmnpefh1n2gshele4kd0h.apps.googleusercontent.com",
+  "oAuthClientId": "315114273275-80depva51cef0581gboum1hskgi6lh28.apps.googleusercontent.com",
   "recaptchaSiteKey": ""
 }
