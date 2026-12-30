@@ -334,7 +334,7 @@ test('detectAndroidBootArtifacts and buildQemuLaunchPlan wire -kernel/-initrd an
   }
 });
 
-test('buildQemuLaunchPlan boots Android-x86 ISO directly with kernel/initrd, virtio input, and -vga std (never mixes Ranchu)', () => {
+test('buildQemuLaunchPlan boots Android-x86 ISO directly in native portrait smartphone resolution via virtio-vga (never mixes Ranchu)', () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'moon-ax86-'));
   const isoPath = path.join(tmpDir, 'android-x86_64-9.0-r2.iso');
   const kernelPath = path.join(tmpDir, 'kernel');
@@ -346,6 +346,11 @@ test('buildQemuLaunchPlan boots Android-x86 ISO directly with kernel/initrd, vir
   fs.writeFileSync(initrdPath, Buffer.from('ax86-initrd'));
   fs.writeFileSync(ranchuKernel, Buffer.from('ranchu-kernel'));
   fs.writeFileSync(ranchuVendor, Buffer.from('ranchu-vendor'));
+
+  const prevVga = process.env.ANDROID_X86_VGA;
+  const prevAppend = process.env.ANDROID_X86_APPEND;
+  delete process.env.ANDROID_X86_VGA;
+  delete process.env.ANDROID_X86_APPEND;
 
   try {
     const artifacts = detectAndroidBootArtifacts(isoPath);
@@ -363,41 +368,56 @@ test('buildQemuLaunchPlan boots Android-x86 ISO directly with kernel/initrd, vir
     assert.equal(plan.args.includes(initrdPath), true);
     assert.equal(plan.args.includes('virtio-keyboard-pci'), true);
     assert.equal(plan.args.includes('virtio-tablet-pci'), true);
-    assert.equal(plan.args.includes('std'), true);
+    assert.equal(plan.args.includes('virtio-vga,xres=540,yres=960,edid=on'), true);
     const appendIdx = plan.args.indexOf('-append');
     assert.ok(appendIdx >= 0);
     const appendStr = plan.args[appendIdx + 1];
     assert.equal(appendStr.includes('androidboot.hardware=android_x86_64'), true);
-    assert.equal(appendStr.includes('nomodeset'), true);
-    assert.equal(appendStr.includes('xforcevesa'), true);
     assert.equal(appendStr.includes('SETUPWIZARD=0'), true);
-    assert.equal(appendStr.includes('UVESA_MODE=800x600'), true);
-    assert.equal(appendStr.includes('video=800x600-32'), true);
+    assert.equal(appendStr.includes('video=540x960-32'), true);
+    assert.equal(appendStr.includes('DPI=240'), true);
     assert.equal(appendStr.includes('consoleblank=0'), true);
+    assert.equal(appendStr.includes('nomodeset'), false);
+    assert.equal(appendStr.includes('800x600'), false);
     assert.equal(appendStr.includes('vga=788'), false);
     assert.equal(appendStr.includes('HWACCEL=0'), false);
     assert.equal(plan.args.some((a) => a.includes('ranchu')), false);
     assert.equal(plan.args.some((a) => a.includes(ranchuVendor)), false);
     assert.equal(plan.reason.includes('bỏ qua SeaBIOS & GRUB'), true);
 
-    const prevVga = process.env.ANDROID_X86_VGA;
-    const prevAppend = process.env.ANDROID_X86_APPEND;
+    const landPlan = buildQemuLaunchPlan(
+      makeVm({
+        sensors: {
+          rotation: 'landscape',
+          accelX: 0,
+          accelY: 9.81,
+          accelZ: 0,
+          orientationAzimuth: 0,
+          orientationPitch: 0,
+          orientationRoll: 0,
+          lastShakeAt: null,
+          lastVibrateAt: null,
+        },
+      }),
+      tmpDir,
+      makeCaps({ androidImagesFound: [isoPath] }),
+    );
+    assert.equal(landPlan.args.includes('virtio-vga,xres=960,yres=540,edid=on'), true);
+    assert.equal(landPlan.args[landPlan.args.indexOf('-append') + 1].includes('video=960x540-32'), true);
+
     process.env.ANDROID_X86_VGA = 'virtio';
     process.env.ANDROID_X86_APPEND = 'root=/dev/ram0 androidboot.hardware=android_x86_64 video=1280x720-32';
-    try {
-      const overridePlan = buildQemuLaunchPlan(makeVm(), tmpDir, makeCaps({ androidImagesFound: [isoPath] }));
-      const vgaIdx = overridePlan.args.indexOf('-vga');
-      assert.equal(overridePlan.args[vgaIdx + 1], 'virtio');
-      const ovAppendIdx = overridePlan.args.indexOf('-append');
-      assert.equal(overridePlan.args[ovAppendIdx + 1], process.env.ANDROID_X86_APPEND);
-    } finally {
-      if (prevVga !== undefined) process.env.ANDROID_X86_VGA = prevVga;
-      else delete process.env.ANDROID_X86_VGA;
-      if (prevAppend !== undefined) process.env.ANDROID_X86_APPEND = prevAppend;
-      else delete process.env.ANDROID_X86_APPEND;
-    }
+    const overridePlan = buildQemuLaunchPlan(makeVm(), tmpDir, makeCaps({ androidImagesFound: [isoPath] }));
+    const vgaIdx = overridePlan.args.indexOf('-vga');
+    assert.equal(overridePlan.args[vgaIdx + 1], 'virtio');
+    const ovAppendIdx = overridePlan.args.indexOf('-append');
+    assert.equal(overridePlan.args[ovAppendIdx + 1], process.env.ANDROID_X86_APPEND);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
+    if (prevVga !== undefined) process.env.ANDROID_X86_VGA = prevVga;
+    else delete process.env.ANDROID_X86_VGA;
+    if (prevAppend !== undefined) process.env.ANDROID_X86_APPEND = prevAppend;
+    else delete process.env.ANDROID_X86_APPEND;
   }
 });
 

@@ -11,6 +11,8 @@ import {
   MicOff,
   Minimize2,
   Power,
+  RectangleHorizontal,
+  RectangleVertical,
   RotateCw,
   Smartphone,
   Square,
@@ -21,6 +23,12 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import type { RotationMode, VmInstance } from '../shared/types';
+import {
+  computePhoneDisplayLayout,
+  mapClientPointToNormalizedFrame,
+  type PhoneAspectPreset,
+  type PhoneFitMode,
+} from '../shared/phoneDisplay';
 import { isEditableElementTag } from '../shared/validation';
 import { useLanguage } from '../lib/i18n';
 
@@ -118,8 +126,13 @@ export function VmStreamPane({
   const fpsWindowRef = useRef<number[]>([]);
   const [fullscreen, setFullscreen] = useState(false);
   const [rotation, setRotation] = useState<RotationMode>(vm.sensors?.rotation || 'portrait');
+  const [aspectPreset, setAspectPreset] = useState<PhoneAspectPreset>('standard');
+  const [fitMode, setFitMode] = useState<PhoneFitMode>('contain');
+  const [manualRotateQuarterTurns, setManualRotateQuarterTurns] = useState(0);
   const [shaking, setShaking] = useState(false);
   const [streamSize, setStreamSize] = useState<{ width: number; height: number } | null>(null);
+  const [surfaceBox, setSurfaceBox] = useState<{ width: number; height: number }>({ width: 0, height: 0 });
+  const surfaceRef = useRef<HTMLDivElement | null>(null);
 
   const clampFps = (value: number) => Math.max(24, Math.min(120, Math.round(value)));
 
@@ -175,6 +188,20 @@ export function VmStreamPane({
       setRotation(vm.sensors.rotation);
     }
   }, [vm.sensors?.rotation]);
+
+  useEffect(() => {
+    const el = surfaceRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (!entry) return;
+      const w = Math.round(entry.contentRect.width);
+      const h = Math.round(entry.contentRect.height);
+      setSurfaceBox((prev) => (prev.width === w && prev.height === h ? prev : { width: w, height: h }));
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [fullscreen, rotation, aspectPreset, zoom]);
 
   useEffect(() => {
     const onFs = () => {
@@ -543,35 +570,28 @@ export function VmStreamPane({
     });
   };
 
+  const hasLiveFrame =
+    vm.status === 'running' &&
+    ((effectiveMode === 'mjpeg' && mjpegLoaded) || (effectiveMode === 'jpg' && Boolean(jpgUrl)));
+
+  const displayLayout = computePhoneDisplayLayout({
+    rotation,
+    aspectPreset,
+    fitMode,
+    manualRotateQuarterTurns,
+    streamSize,
+    hasLiveFrame,
+  });
+
   const toAndroidCoords = (clientX: number, clientY: number, rect: DOMRect) => {
-    // Map click strictly onto the rendered object-contain image sub-rect (never the black letterbox bars)
-    let imgLeft = rect.left;
-    let imgTop = rect.top;
-    let imgWidth = rect.width;
-    let imgHeight = rect.height;
-    if (streamSize && streamSize.width > 0 && streamSize.height > 0 && rect.width > 0 && rect.height > 0) {
-      const natRatio = streamSize.width / streamSize.height;
-      const boxRatio = rect.width / rect.height;
-      if (natRatio > boxRatio) {
-        imgHeight = rect.width / natRatio;
-        imgTop = rect.top + (rect.height - imgHeight) / 2;
-      } else {
-        imgWidth = rect.height * natRatio;
-        imgLeft = rect.left + (rect.width - imgWidth) / 2;
-      }
-    }
-    const nx = Math.min(1, Math.max(0, (clientX - imgLeft) / Math.max(1, imgWidth)));
-    const ny = Math.min(1, Math.max(0, (clientY - imgTop) / Math.max(1, imgHeight)));
-    const isLand = streamSize ? streamSize.width > streamSize.height : rotation === 'landscape';
-    const targetW = streamSize ? streamSize.width : isLand ? 2400 : 1080;
-    const targetH = streamSize ? streamSize.height : isLand ? 1080 : 2400;
+    const pt = mapClientPointToNormalizedFrame(clientX, clientY, rect, displayLayout, streamSize);
     return {
-      x: Math.round(nx * targetW),
-      y: Math.round(ny * targetH),
-      nx01: nx,
-      ny01: ny,
-      nx: ((imgLeft - rect.left + nx * imgWidth) / Math.max(1, rect.width)) * 100,
-      ny: ((imgTop - rect.top + ny * imgHeight) / Math.max(1, rect.height)) * 100,
+      x: pt.guestX,
+      y: pt.guestY,
+      nx01: pt.nx,
+      ny01: pt.ny,
+      nx: pt.viewXPercent,
+      ny: pt.viewYPercent,
     };
   };
 
@@ -757,8 +777,24 @@ export function VmStreamPane({
 
   const triggerRotation = (next: RotationMode) => {
     setRotation(next);
+    setManualRotateQuarterTurns(0);
     setLastCoords(`rotate → ${next}`);
     onSendRotation(next);
+  };
+
+  const togglePortraitLandscape = () => {
+    const nextOrientation: RotationMode = displayLayout.isPortraitFrame ? 'landscape' : 'portrait';
+    setRotation(nextOrientation);
+    setManualRotateQuarterTurns(0);
+    setLastCoords(`rotate → ${nextOrientation}`);
+    onSendRotation(nextOrientation);
+  };
+
+  const rotateQuarterTurn = () => {
+    const nextTurns = (manualRotateQuarterTurns + 1) % 4;
+    setManualRotateQuarterTurns(nextTurns);
+    const nextDeg = (displayLayout.autoRotateDeg + nextTurns * 90) % 360;
+    setLastCoords(`rotate → ${nextDeg}°`);
   };
 
   const mediaStatusLabel = (state: MediaState) => {
@@ -778,7 +814,7 @@ export function VmStreamPane({
     }
   };
 
-  const isLandscape = rotation === 'landscape';
+  const isLandscape = !displayLayout.isPortraitFrame;
 
   const runtimeLabel =
     vm.runtimeMode === 'qemu-tcg'
@@ -789,22 +825,28 @@ export function VmStreamPane({
           ? tr('Worker kết nối', 'Connected Worker')
           : tr('Đang chờ môi trường', 'Waiting for runtime');
 
-  const hasLiveFrame =
-    vm.status === 'running' &&
-    ((effectiveMode === 'mjpeg' && mjpegLoaded) || (effectiveMode === 'jpg' && Boolean(jpgUrl)));
-  const isStreamLandscape = streamSize ? streamSize.width > streamSize.height : isLandscape;
-  const effectiveAspectRatio =
-    hasLiveFrame && streamSize && streamSize.width > 0 && streamSize.height > 0
-      ? `${streamSize.width} / ${streamSize.height}`
-      : isLandscape
-        ? '17.5 / 9'
-        : '9 / 17.5';
-  const basePhoneWidth =
-    hasLiveFrame && isStreamLandscape ? 720 : isLandscape ? 520 : 340;
-  const phoneWidthPx = Math.round(basePhoneWidth * zoom);
+  const phoneWidthPx = Math.round(displayLayout.basePhoneWidthPx * zoom);
+  const rotatedImgStyle = displayLayout.isQuarterRotated && surfaceBox.width > 0 && surfaceBox.height > 0
+    ? {
+        position: 'absolute' as const,
+        left: '50%',
+        top: '50%',
+        width: `${surfaceBox.height}px`,
+        height: `${surfaceBox.width}px`,
+        maxWidth: 'none',
+        maxHeight: 'none',
+        transform: `translate(-50%, -50%) rotate(${displayLayout.totalRotateDeg}deg)`,
+      }
+    : displayLayout.totalRotateDeg !== 0
+      ? {
+          transform: `rotate(${displayLayout.totalRotateDeg}deg)`,
+        }
+      : undefined;
+  const imgFitClass = displayLayout.fitMode === 'cover' ? 'object-cover' : 'object-contain';
 
   const renderScreenSurface = (inFullscreenStage: boolean) => (
     <div
+      ref={surfaceRef}
       role="application"
       tabIndex={0}
       aria-label={tr(`Màn hình CloudPhone ${vm.name} (${vm.displayId})`, `CloudPhone screen ${vm.name} (${vm.displayId})`)}
@@ -815,8 +857,8 @@ export function VmStreamPane({
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerUp}
       onWheel={handleWheelPinch}
-      style={{ touchAction: 'none', aspectRatio: effectiveAspectRatio }}
-      className={`relative flex w-full select-none flex-col items-center justify-center overflow-hidden rounded-[22px] bg-[#0F172A] px-4 py-5 text-center text-white cursor-crosshair outline-none ${
+      style={{ touchAction: 'none', aspectRatio: displayLayout.frameAspectCss }}
+      className={`relative flex w-full select-none flex-col items-center justify-center overflow-hidden rounded-[6px] bg-black px-4 py-5 text-center text-white cursor-crosshair outline-none ${
         screenFocused ? 'ring-2 ring-[#0A66FF]' : ''
       } ${inFullscreenStage ? 'max-h-full' : ''}`}
     >
@@ -827,6 +869,7 @@ export function VmStreamPane({
           src={`/api/vms/${encodeURIComponent(vm.id)}/stream/mjpeg?fps=${clampFps(targetFps)}&quality=${quality}&v=${mjpegNonce}`}
           alt={tr(`Luồng màn hình CloudPhone ${vm.name}`, `CloudPhone screen stream ${vm.name}`)}
           draggable={false}
+          style={rotatedImgStyle}
           onLoad={(e) => {
             const img = e.currentTarget;
             if (img.naturalWidth > 0 && img.naturalHeight > 0) {
@@ -845,7 +888,9 @@ export function VmStreamPane({
               ),
             );
           }}
-          className={`pointer-events-none absolute inset-0 h-full w-full bg-black object-contain transition-opacity duration-200 ${
+          className={`pointer-events-none ${
+            displayLayout.isQuarterRotated ? '' : 'absolute inset-0 h-full w-full'
+          } bg-black ${imgFitClass} transition-opacity duration-200 ${
             mjpegLoaded ? 'opacity-100' : 'opacity-0'
           }`}
         />
@@ -857,23 +902,17 @@ export function VmStreamPane({
           src={jpgUrl}
           alt={tr(`Khung hình JPG CloudPhone ${vm.name}`, `CloudPhone JPG frame ${vm.name}`)}
           draggable={false}
+          style={rotatedImgStyle}
           onLoad={(e) => {
             const img = e.currentTarget;
             if (img.naturalWidth > 0 && img.naturalHeight > 0) {
               setStreamSize({ width: img.naturalWidth, height: img.naturalHeight });
             }
           }}
-          className="pointer-events-none absolute inset-0 h-full w-full bg-black object-contain"
+          className={`pointer-events-none ${
+            displayLayout.isQuarterRotated ? '' : 'absolute inset-0 h-full w-full'
+          } bg-black ${imgFitClass}`}
         />
-      )}
-
-      {/* Camera punch hole (only on placeholder surface so live Android UI stays unobstructed) */}
-      {!(
-        vm.status === 'running' &&
-        ((effectiveMode === 'mjpeg' && mjpegLoaded) ||
-          (effectiveMode === 'jpg' && Boolean(jpgUrl)))
-      ) && (
-        <div className="pointer-events-none absolute left-1/2 top-3.5 z-10 h-2.5 w-2.5 -translate-x-1/2 rounded-full bg-black/80 ring-1 ring-white/15" />
       )}
 
       {/* Multi-touch active rings */}
@@ -989,6 +1028,141 @@ export function VmStreamPane({
     </div>
   );
 
+  // Authentic everyday Android smartphone chassis: thin bezel, earpiece + front camera in bezel,
+  // clickable side Volume/Power buttons, and classic 3-button bottom navigation bar (Back / Home / Recents).
+  const renderPhoneChassis = (inFullscreenStage: boolean) => {
+    const isPort = !isLandscape;
+    const widthStyle = inFullscreenStage
+      ? {
+          width: isPort
+            ? `min(100%, 460px, calc((100dvh - 11.5rem) * ${displayLayout.frameAspectW} / ${displayLayout.frameAspectH}))`
+            : `min(100%, 960px, calc((100dvh - 10rem) * ${displayLayout.frameAspectW} / ${displayLayout.frameAspectH}))`,
+        }
+      : { width: `${phoneWidthPx}px`, maxWidth: '100%' };
+
+    return (
+      <div
+        data-testid={inFullscreenStage ? 'phone-fullscreen-frame' : 'phone-frame'}
+        style={widthStyle}
+        className={`relative mx-auto flex max-h-full max-w-full transition-[width,padding] duration-300 ease-out ${
+          isPort
+            ? 'flex-col rounded-[36px] px-2.5 pt-3 pb-2'
+            : 'flex-row rounded-[32px] px-2.5 py-2.5'
+        } border border-white/15 bg-gradient-to-b from-[#1E2430] via-[#131720] to-[#0C1017] shadow-[0_24px_60px_rgba(0,0,0,0.42),inset_0_1px_0_rgba(255,255,255,0.14)] ring-1 ring-black/40 ${
+          shaking ? 'animate-moon-shake' : ''
+        }`}
+      >
+        {/* Physical Side Hardware Buttons (Volume Up, Volume Down, Power) */}
+        {isPort ? (
+          <>
+            <button
+              type="button"
+              aria-label={tr('Tăng âm lượng', 'Volume up')}
+              title={tr('Tăng âm lượng', 'Volume up')}
+              onClick={() => onSendInput({ type: 'key', key: 'vol_up' })}
+              className="absolute -right-[4px] top-20 h-10 w-[4px] rounded-r-sm bg-[#2D3545] transition-colors hover:bg-[#0A66FF]"
+            />
+            <button
+              type="button"
+              aria-label={tr('Giảm âm lượng', 'Volume down')}
+              title={tr('Giảm âm lượng', 'Volume down')}
+              onClick={() => onSendInput({ type: 'key', key: 'vol_down' })}
+              className="absolute -right-[4px] top-32 h-10 w-[4px] rounded-r-sm bg-[#2D3545] transition-colors hover:bg-[#0A66FF]"
+            />
+            <button
+              type="button"
+              aria-label={tr('Phím nguồn', 'Power button')}
+              title={tr('Phím nguồn', 'Power button')}
+              onClick={() => onSendInput({ type: 'key', key: 'power' })}
+              className="absolute -right-[4px] top-48 h-12 w-[4px] rounded-r-sm bg-[#3B4457] transition-colors hover:bg-[#EF4444]"
+            />
+          </>
+        ) : (
+          <>
+            <button
+              type="button"
+              aria-label={tr('Tăng âm lượng', 'Volume up')}
+              title={tr('Tăng âm lượng', 'Volume up')}
+              onClick={() => onSendInput({ type: 'key', key: 'vol_up' })}
+              className="absolute -top-[4px] left-24 h-[4px] w-10 rounded-t-sm bg-[#2D3545] transition-colors hover:bg-[#0A66FF]"
+            />
+            <button
+              type="button"
+              aria-label={tr('Giảm âm lượng', 'Volume down')}
+              title={tr('Giảm âm lượng', 'Volume down')}
+              onClick={() => onSendInput({ type: 'key', key: 'vol_down' })}
+              className="absolute -top-[4px] left-36 h-[4px] w-10 rounded-t-sm bg-[#2D3545] transition-colors hover:bg-[#0A66FF]"
+            />
+            <button
+              type="button"
+              aria-label={tr('Phím nguồn', 'Power button')}
+              title={tr('Phím nguồn', 'Power button')}
+              onClick={() => onSendInput({ type: 'key', key: 'power' })}
+              className="absolute -top-[4px] left-52 h-[4px] w-12 rounded-t-sm bg-[#3B4457] transition-colors hover:bg-[#EF4444]"
+            />
+          </>
+        )}
+
+        {/* Top/Left Earpiece Speaker & Front Camera Bezel (never blocks live Android UI) */}
+        <div
+          className={`flex shrink-0 items-center justify-center gap-2 ${
+            isPort ? 'mb-2 h-4 w-full flex-row' : 'mr-2 w-4 flex-col'
+          }`}
+        >
+          <span
+            className={`rounded-full bg-[#2A3140] ring-1 ring-white/10 ${
+              isPort ? 'h-1 w-11' : 'h-11 w-1'
+            }`}
+          />
+          <span className="h-2.5 w-2.5 rounded-full bg-[#090C12] ring-1 ring-white/20">
+            <span className="m-[2.5px] block h-1 w-1 rounded-full bg-[#1F3A68]" />
+          </span>
+        </div>
+
+        {/* Display Panel */}
+        <div className="min-h-0 min-w-0 flex-1 overflow-hidden rounded-[8px] bg-black ring-1 ring-white/10">
+          {renderScreenSurface(inFullscreenStage)}
+        </div>
+
+        {/* Classic Everyday Android 3-Button Navigation Bar inside bottom/right chin */}
+        <div
+          aria-label={tr('Thanh điều hướng Android', 'Android navigation bar')}
+          className={`flex shrink-0 items-center justify-around text-white/75 ${
+            isPort ? 'mt-1.5 h-9 w-full flex-row px-4' : 'ml-1.5 w-9 flex-col py-4'
+          }`}
+        >
+          <button
+            type="button"
+            aria-label={tr('Quay lại', 'Back')}
+            title="Back"
+            onClick={() => onSendInput({ type: 'key', key: 'back' })}
+            className="flex h-8 w-8 items-center justify-center rounded-full transition-colors hover:bg-white/10 hover:text-white active:bg-white/20"
+          >
+            <ChevronLeft className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            aria-label={tr('Màn hình chính', 'Home')}
+            title="Home"
+            onClick={() => onSendInput({ type: 'key', key: 'home' })}
+            className="flex h-8 w-8 items-center justify-center rounded-full transition-colors hover:bg-white/10 hover:text-white active:bg-white/20"
+          >
+            <Circle className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            aria-label={tr('Đa nhiệm', 'Recents')}
+            title={tr('Đa nhiệm', 'Recents')}
+            onClick={() => onSendInput({ type: 'key', key: 'recents' })}
+            className="flex h-8 w-8 items-center justify-center rounded-full transition-colors hover:bg-white/10 hover:text-white active:bg-white/20"
+          >
+            <Square className="h-3 w-3" />
+          </button>
+        </div>
+      </div>
+    );
+  };
+
   const renderNavControls = (inFullscreen: boolean) => {
     const btnClass = inFullscreen
       ? 'inline-flex shrink-0 items-center gap-1 rounded-full bg-white px-2.5 py-1.5 text-[11px] font-medium text-[#111827] shadow-[0_1px_4px_rgba(17,24,39,0.08)] hover:bg-[#E5E7EB] sm:px-3.5 sm:py-2 sm:text-xs dark:bg-white/12 dark:text-white dark:shadow-none dark:hover:bg-white/20 dark:active:bg-white/25'
@@ -1074,7 +1248,7 @@ export function VmStreamPane({
               <button
                 type="button"
                 aria-label={tr('Xoay màn hình', 'Rotate screen')}
-                onClick={() => triggerRotation(isLandscape ? 'portrait' : 'landscape')}
+                onClick={togglePortraitLandscape}
                 className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-white text-[#111827] shadow-[0_1px_4px_rgba(17,24,39,0.08)] hover:bg-[#E5E7EB] dark:bg-white/12 dark:text-white dark:shadow-none dark:hover:bg-white/20"
               >
                 <RotateCw className="h-4 w-4" />
@@ -1092,20 +1266,7 @@ export function VmStreamPane({
           </div>
 
           <div className="relative flex min-h-0 w-full flex-1 items-center justify-center overflow-hidden py-2">
-            <div
-              data-testid="phone-fullscreen-frame"
-              style={{
-                width:
-                  hasLiveFrame && streamSize && streamSize.width > 0 && streamSize.height > 0
-                    ? `min(100%, ${isStreamLandscape ? '1080px' : '540px'}, calc((100dvh - 10.5rem) * ${streamSize.width} / ${streamSize.height}))`
-                    : isLandscape
-                      ? 'min(100%, 960px, calc((100dvh - 10.5rem) * 17.5 / 9))'
-                      : 'min(100%, calc((100dvh - 10.5rem) * 9 / 17.5))',
-              }}
-              className={`${shaking ? 'animate-moon-shake' : ''} flex max-h-full max-w-full items-center justify-center rounded-[32px] bg-[#111827] p-1.5 shadow-[0_24px_56px_rgba(17,24,39,0.22)] ring-1 ring-black/10 dark:bg-[#05080F] dark:shadow-[0_24px_60px_rgba(0,0,0,0.65)] dark:ring-white/15`}
-            >
-              {renderScreenSurface(true)}
-            </div>
+            {renderPhoneChassis(true)}
           </div>
 
           <div
@@ -1151,6 +1312,17 @@ export function VmStreamPane({
           <div className="flex shrink-0 items-center gap-1 rounded-xl bg-[#F3F4F6] p-1 dark:bg-white/10">
             <button
               type="button"
+              data-testid="phone-rotate-btn"
+              aria-label={tr('Xoay màn hình dọc / ngang', 'Rotate portrait / landscape')}
+              title={tr('Xoay dọc / ngang (90°)', 'Rotate portrait / landscape (90°)')}
+              onClick={togglePortraitLandscape}
+              className="rounded-lg p-1.5 hover:bg-white dark:hover:bg-white/15"
+            >
+              <RotateCw className="h-4 w-4 text-[#111827] dark:text-slate-200" />
+            </button>
+            <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-black/10 dark:bg-white/15" />
+            <button
+              type="button"
               data-testid="phone-zoom-out"
               aria-label={tr('Thu nhỏ màn hình', 'Zoom out screen')}
               onClick={() => setZoom((z) => Math.max(0.7, Number((z - 0.1).toFixed(1))))}
@@ -1190,18 +1362,10 @@ export function VmStreamPane({
           </div>
         </div>
 
-        {/* Layout-safe device viewport: zooming changes actual layout width so controls NEVER overlap */}
+        {/* Layout-safe device viewport: authentic everyday smartphone frame */}
         {!fullscreen && (
-          <div className="relative z-0 flex min-w-0 max-w-full w-full justify-center overflow-x-auto pb-1">
-            <div
-              data-testid="phone-frame"
-              style={{ width: `${phoneWidthPx}px`, maxWidth: '100%' }}
-              className={`rounded-[36px] bg-[#111827] p-2.5 shadow-[0_24px_56px_rgba(17,24,39,0.28)] ring-1 ring-black/10 transition-[width] duration-200 dark:bg-[#05080F] dark:ring-white/15 ${
-                shaking ? 'animate-moon-shake' : ''
-              }`}
-            >
-              {renderScreenSurface(false)}
-            </div>
+          <div className="relative z-0 flex min-w-0 max-w-full w-full justify-center overflow-x-auto px-2 pb-2">
+            {renderPhoneChassis(false)}
           </div>
         )}
 
@@ -1341,34 +1505,94 @@ export function VmStreamPane({
           </p>
         </div>
 
-        {/* Rotation, Shake, Vibration & Sensors */}
+        {/* Rotation, Phone Aspect Style, Shake, Vibration & Sensors */}
         <div className="moon-card rounded-[24px] p-5 space-y-4">
-          <div>
-            <h3 className="flex items-center gap-1.5 font-display text-sm font-semibold text-[#111827] dark:text-white">
-              <RotateCw className="h-4 w-4 text-[#0A66FF]" aria-hidden="true" />
-              <span>{tr('Xoay màn hình & Cảm biến', 'Rotation & Sensors')}</span>
-            </h3>
-            <div className="mt-3 grid grid-cols-3 gap-1.5">
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="flex items-center gap-1.5 font-display text-sm font-semibold text-[#111827] dark:text-white">
+                <RotateCw className="h-4 w-4 text-[#0A66FF]" aria-hidden="true" />
+                <span>{tr('Xoay màn hình & Kiểu máy', 'Rotation & Display')}</span>
+              </h3>
+              <button
+                type="button"
+                onClick={rotateQuarterTurn}
+                className="inline-flex items-center gap-1 rounded-lg bg-[#EFF6FF] px-2.5 py-1 text-[11px] font-medium text-[#0A66FF] hover:bg-[#DBEAFE] dark:bg-[#0A66FF]/20 dark:text-[#60A5FA]"
+              >
+                <RotateCw className="h-3 w-3" />
+                <span>90°</span>
+              </button>
+            </div>
+            <div className="grid grid-cols-3 gap-1.5">
               {(
                 [
-                  ['portrait', tr('Dọc', 'Portrait')],
-                  ['landscape', tr('Ngang', 'Landscape')],
-                  ['auto', tr('Tự động', 'Auto')],
+                  ['portrait', tr('Dọc', 'Portrait'), RectangleVertical],
+                  ['landscape', tr('Ngang', 'Landscape'), RectangleHorizontal],
+                  ['auto', tr('Tự động', 'Auto'), Smartphone],
                 ] as const
-              ).map(([mode, label]) => (
+              ).map(([mode, label, Icon]) => (
                 <button
                   key={mode}
                   type="button"
                   onClick={() => triggerRotation(mode)}
-                  className={`rounded-xl py-1.5 text-xs font-medium transition-colors ${
+                  className={`inline-flex items-center justify-center gap-1 rounded-xl py-1.5 text-xs font-medium transition-colors ${
                     rotation === mode
                       ? 'bg-[#0A66FF] text-white'
                       : 'bg-[#F3F4F6] text-[#374151] hover:bg-[#E5E7EB] dark:bg-white/10 dark:text-slate-300'
                   }`}
                 >
-                  {label}
+                  <Icon className="h-3.5 w-3.5" />
+                  <span>{label}</span>
                 </button>
               ))}
+            </div>
+
+            <div className="space-y-1.5">
+              <p className="text-[11px] font-medium text-[#6B7280] dark:text-slate-400">
+                {tr('Kiểu màn hình', 'Screen Style')}
+              </p>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(
+                  [
+                    ['standard', tr('Phổ thông', 'Standard')],
+                    ['modern', tr('Tràn viền', 'Modern')],
+                    ['original', tr('Gốc', 'Original')],
+                  ] as const
+                ).map(([preset, label]) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setAspectPreset(preset)}
+                    className={`rounded-xl py-1.5 text-[11px] font-medium transition-colors ${
+                      aspectPreset === preset
+                        ? 'bg-[#111827] text-white dark:bg-white dark:text-[#111827]'
+                        : 'bg-[#F3F4F6] text-[#374151] hover:bg-[#E5E7EB] dark:bg-white/10 dark:text-slate-300'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <div className="grid grid-cols-2 gap-1.5 pt-0.5">
+                {(
+                  [
+                    ['contain', tr('Vừa khung (Fit)', 'Fit screen')],
+                    ['cover', tr('Đầy màn (Fill)', 'Fill screen')],
+                  ] as const
+                ).map(([mode, label]) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => setFitMode(mode)}
+                    className={`rounded-xl py-1.5 text-[11px] font-medium transition-colors ${
+                      fitMode === mode
+                        ? 'bg-[#EFF6FF] text-[#0A66FF] ring-1 ring-[#0A66FF]/30 dark:bg-[#0A66FF]/20 dark:text-[#60A5FA]'
+                        : 'bg-[#F3F4F6] text-[#374151] hover:bg-[#E5E7EB] dark:bg-white/10 dark:text-slate-300'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 

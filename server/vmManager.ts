@@ -1243,16 +1243,48 @@ export class VmManager {
     this.appendLog(vm.id, 'sensor', 'info', `[${vm.displayId}] Xoay màn hình → ${rotation}.`);
 
     const caps = probeHostCapabilities();
-    if (vm.status === 'running' && caps.adbAvailable && vm.adbPort) {
+    if (vm.status === 'running' && caps.adbAvailable && vm.adbPort && this.getAdbForwardActive(vm.id)) {
       const adbBin = process.env.ADB_BIN || 'adb';
       const serial = `127.0.0.1:${vm.adbPort}`;
-      if (rotation === 'auto') {
-        spawn(adbBin, ['-s', serial, 'shell', 'settings', 'put', 'system', 'accelerometer_rotation', '1'], { shell: false, stdio: 'ignore' });
-      } else {
-        const rotVal = rotation === 'landscape' ? '1' : '0';
-        spawn(adbBin, ['-s', serial, 'shell', 'settings', 'put', 'system', 'accelerometer_rotation', '0'], { shell: false, stdio: 'ignore' });
-        spawn(adbBin, ['-s', serial, 'shell', 'settings', 'put', 'system', 'user_rotation', rotVal], { shell: false, stdio: 'ignore' });
-      }
+      const runAdb = (args: string[]) =>
+        new Promise<boolean>((resolve) => {
+          const proc = spawn(adbBin, args, { shell: false, stdio: 'ignore' });
+          const timer = setTimeout(() => {
+            proc.kill();
+            resolve(false);
+          }, 2500);
+          proc.once('exit', (code) => {
+            clearTimeout(timer);
+            resolve(code === 0);
+          });
+          proc.once('error', () => {
+            clearTimeout(timer);
+            resolve(false);
+          });
+        });
+
+      void (async () => {
+        if (rotation === 'auto') {
+          const ok1 = await runAdb(['-s', serial, 'shell', 'settings', 'put', 'system', 'accelerometer_rotation', '1']);
+          await runAdb(['-s', serial, 'shell', 'wm', 'user-rotation', 'free']);
+          if (ok1) {
+            this.appendLog(vm.id, 'sensor', 'debug', `[${vm.displayId}] Đã bật tự động xoay trong Android.`);
+          }
+        } else {
+          const rotVal = rotation === 'landscape' ? '1' : '0';
+          const ok1 = await runAdb(['-s', serial, 'shell', 'settings', 'put', 'system', 'accelerometer_rotation', '0']);
+          const ok2 = await runAdb(['-s', serial, 'shell', 'settings', 'put', 'system', 'user_rotation', rotVal]);
+          await runAdb(['-s', serial, 'shell', 'wm', 'user-rotation', 'lock', rotVal]);
+          if (ok1 || ok2) {
+            this.appendLog(
+              vm.id,
+              'sensor',
+              'debug',
+              `[${vm.displayId}] Đã đồng bộ góc xoay Android qua ADB → ${rotation} (user_rotation=${rotVal}).`,
+            );
+          }
+        }
+      })();
     }
     this.emitVm(vm);
     return vm;

@@ -285,14 +285,33 @@ export function buildQemuLaunchPlan(
     if (caps.qemuX86Available) {
       args.push('-machine', 'q35');
     }
-    // CRITICAL: Never pass vga=788 (16bpp RGB565) or HWACCEL=0 (Android-x86 init.sh forces bpp=16 when HWACCEL=0).
-    // Android-x86 9.0's SurfaceFlinger/SwiftShader writes 32bpp XRGB8888/BGRA_8888; a 16bpp framebuffer causes
-    // olive-yellow vertical stripes and a 2x-wide, half-height wrapped boot logo.
-    // SETUPWIZARD=0 sets ro.setupwizard.mode=DISABLED in init.sh so Android-x86 boots straight to Launcher3
-    // instead of black-screening inside Google SetupWizard's Wi-Fi/GMS check after pressing START.
-    const ax86Append =
-      process.env.ANDROID_X86_APPEND?.trim() ||
-      'root=/dev/ram0 androidboot.selinux=permissive androidboot.hardware=android_x86_64 SRC= DATA= SETUPWIZARD=0 nomodeset xforcevesa UVESA_MODE=800x600 video=800x600-32 consoleblank=0 console=ttyS0,115200n8 console=tty0';
+    const isInitialLandscape = vm.sensors?.rotation === 'landscape';
+    const rawXres = Number(process.env.ANDROID_X86_XRES);
+    const rawYres = Number(process.env.ANDROID_X86_YRES);
+    const rawDpi = Number(process.env.ANDROID_X86_DPI);
+    const phoneXres = Number.isFinite(rawXres) && rawXres >= 320 && rawXres <= 2560
+      ? Math.round(rawXres)
+      : isInitialLandscape
+        ? 960
+        : 540;
+    const phoneYres = Number.isFinite(rawYres) && rawYres >= 320 && rawYres <= 2560
+      ? Math.round(rawYres)
+      : isInitialLandscape
+        ? 540
+        : 960;
+    const phoneDpi = Number.isFinite(rawDpi) && rawDpi >= 120 && rawDpi <= 480
+      ? Math.round(rawDpi)
+      : 240;
+
+    // Boot Android-x86 directly at a native 9:16 portrait smartphone resolution (540x960, 32-bit, DPI=240)
+    // using virtio-vga KMS instead of VESA (SeaBIOS VBE ignores portrait modes and falls back to 1280x960 4:3).
+    // SETUPWIZARD=0 sets ro.setupwizard.mode=DISABLED so Android-x86 boots straight to Launcher3.
+    const ax86VgaOverride = process.env.ANDROID_X86_VGA?.trim();
+    const defaultAppend =
+      ax86VgaOverride === 'std'
+        ? `root=/dev/ram0 androidboot.selinux=permissive androidboot.hardware=android_x86_64 SRC= DATA= SETUPWIZARD=0 nomodeset xforcevesa UVESA_MODE=800x600 video=800x600-32 DPI=${phoneDpi} consoleblank=0 console=ttyS0,115200n8 console=tty0`
+        : `root=/dev/ram0 androidboot.selinux=permissive androidboot.hardware=android_x86_64 SRC= DATA= SETUPWIZARD=0 video=${phoneXres}x${phoneYres}-32 DPI=${phoneDpi} consoleblank=0 console=ttyS0,115200n8 console=tty0`;
+    const ax86Append = process.env.ANDROID_X86_APPEND?.trim() || defaultAppend;
     args.push(
       '-no-reboot',
       '-device', 'virtio-rng-pci',
@@ -328,8 +347,25 @@ export function buildQemuLaunchPlan(
   }
 
   if (caps.qemuX86Available) {
-    const ax86Vga = process.env.ANDROID_X86_VGA?.trim() || 'std';
-    args.push('-vga', isIsoDirectBoot ? ax86Vga : 'virtio');
+    const ax86VgaOverride = process.env.ANDROID_X86_VGA?.trim();
+    if (isIsoDirectBoot && !ax86VgaOverride) {
+      const isInitialLandscape = vm.sensors?.rotation === 'landscape';
+      const rawXres = Number(process.env.ANDROID_X86_XRES);
+      const rawYres = Number(process.env.ANDROID_X86_YRES);
+      const phoneXres = Number.isFinite(rawXres) && rawXres >= 320 && rawXres <= 2560
+        ? Math.round(rawXres)
+        : isInitialLandscape
+          ? 960
+          : 540;
+      const phoneYres = Number.isFinite(rawYres) && rawYres >= 320 && rawYres <= 2560
+        ? Math.round(rawYres)
+        : isInitialLandscape
+          ? 540
+          : 960;
+      args.push('-vga', 'none', '-device', `virtio-vga,xres=${phoneXres},yres=${phoneYres},edid=on`);
+    } else {
+      args.push('-vga', isIsoDirectBoot ? (ax86VgaOverride || 'std') : 'virtio');
+    }
   } else {
     args.push('-device', 'virtio-gpu-pci');
   }
